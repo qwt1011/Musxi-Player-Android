@@ -4,13 +4,14 @@
 
 ## 用户安排与工作范围
 
-- 12-07 已批准四批安卓后端重构路线，保留七个模块、现有前端契约和持久化兼容。第一批先收口扫码投递与微件冷启动，验证后由所有者确认本地基线，再进入账号与请求生命周期重构。PC 扫码对应 [上游 PR #34](https://github.com/Miloscovo/Musxi-Player/pull/34)。
-- 重构收尾及 v0.3.2 验收需逐文件复核仍未完整审阅的前端抛光差异。使用同一待验包检查真实 Lyricon 接收端的逐行显示、切歌／换源、暂停／关闭开关、服务退出清词、接收端重连和开关关闭后的恢复。实际结果分别记录握手与系统展示。
+- 12-07 安卓分支 `android/development-20261205` 的重构前本地基线为 `bb1f8af`。后续本地提交按批次收口账号请求和持久化（`1b7ba55`）、播放队列发布和恢复归属（`5e579b5`）、本地库传输和队列准备及平台共用底层代码。各批自动验证日志见 `.local/artifacts/backend-refactor/`。保留七个 Gradle 模块、前端契约及旧 SQLite schema。PC 扫码 [上游 PR #34](https://github.com/Miloscovo/Musxi-Player/pull/34) 的四项 CI 已通过。
+- 前端抛光差异已补做静态轻量复核。微件工坊的「上次听到」预览仍可能落后于桌面的本地进度，待确认是否同步。相册扫码先解码原尺寸再缩到长边 1,600 像素，超大原图的解码内存待验证。状态栏译文沿用 [Lyricon 接入约定](backend-requests-20261205.md)，应用内翻译开关启用时使用 `AUTO`，外发译文只认 `SHOW`，如需调整须先确认设置语义。
+- 发版前在 PJF110 保留数据覆盖安装同一个 debug 包，点验扫码、微件冷启动续播、状态栏歌词、本地 DSF／CUE。待验包为 `.local/artifacts/backend-refactor/musxi-pjf110-debug.apk`，对应第 4 批 3,476 项通过的 `-Test` 构建，SHA-256 为 `b98c4339cf7f49000031a49a6bca98b217446e8fade0f4a7e3ffa35193889ff0`。使用真实 Lyricon 接收端检查逐行显示、切歌／换源、暂停／关闭开关、服务退出清词、接收端重连和开关关闭后的恢复，分别记录握手与系统展示。设备结果确认通过后才启动 v0.3.2 整理。
 
 - 12-07 安卓 ↔ PC 局域网端到端加密扫码登录与桌面微件收尾：
   - 安卓 ↔ PC 局域网端到端加密扫码登录（CameraX + ZXing 纯开源扫码、4 位核对码确认、单平台与批量同步）：确认浮卡移至 `MainShell` `overPlayer` 层并修复退场画面滞留；网易云、酷狗与 QQ（PC 端已改为默认开放，移除 `MUSXI_PAIRING_ENABLE_QQ` 门禁）三平台均已在 PJF110 与本地 PC 预览包上实机扫码登录通过。
   - 桌面微件续播继承与一键添加缺口：微件空闲态与点击回弹已继承最近一次在线／本地队列（曲目、来源、上次进度与封面），长按图标新增扫码快捷方式；从桌面手动添加 4×1／4×2／2×2 三种尺寸正常。**已知缺口**：ColorOS 16（PJF110）上微件工坊点击「添加到桌面」调用 `AppWidgetManager.requestPinAppWidget` 时，`com.android.launcher/com.android.launcher3.dragndrop.AddItemActivity` 虽已拉起但约 11–44 ms 内静默退出（无异常日志）；移除 `EXTRA_APPWIDGET_PREVIEW`、声明 `INSTALL_SHORTCUT` 并补齐三套静态矢量 `android:previewImage` 后仍复现。工坊现按实际绑定回调与微件 ID 增量判定，未确认添加时明确弹出「尚未添加到桌面」手动添加指引。
-  - 本轮基线：`pwsh -NoProfile -File build.ps1 -Test` 七模块 3,464 项全过、`build.ps1 -ReleaseCheck`（`:app:lintRelease`）与 `scripts/check-docs.ps1` 通过，PJF110 已保留数据装机开发包 `F1D87FAC…`；PC 预览构建位于 `C:\text\Musxi-Player\Musxi-Player\build\lan-pairing-preview\`。未提交、未推送、未发布。
+  - 首次联调记录（早于本地基线提交）：`pwsh -NoProfile -File build.ps1 -Test` 七模块 3,464 项全过，`build.ps1 -ReleaseCheck` 与 `scripts/check-docs.ps1` 通过。当时 PJF110 保留数据覆盖安装的开发包 SHA-256 以 `F1D87FAC` 开头，PC 预览构建位于 `C:\text\Musxi-Player\Musxi-Player\build\lan-pairing-preview\`。
 
 - 12-05 [状态栏／灵动岛歌词](backend-requests-20261205.md)后端已交付：默认关闭的持久化开关与锁屏三态独立；Lyricon Provider 0.1.70 接入 Android 9+，只外发有效播放中匹配当前音源的当前歌词。前端接 `app.settings`、`setStatusBarLyricsEnabled` 及 `app.statusBarLyricsStatus`；握手不等于已显示。SuperLyric 暂缓。隔离快照统一 3,391 项全过、Lint 0 错误／173 警告；未改并行前端、未装机或提交。接口和验证证据见需求单。
 

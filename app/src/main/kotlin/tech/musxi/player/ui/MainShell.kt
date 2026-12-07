@@ -169,7 +169,6 @@ import tech.musxi.player.ui.wallpaper.rememberWallpaperLook
 import tech.musxi.player.widget.ShellLaunchAction
 import tech.musxi.player.widget.WidgetResumeSource
 import tech.musxi.player.widget.DesktopPlaybackResult
-import tech.musxi.player.widget.openDesktopPlayback
 import tech.musxi.player.widget.localWidgetResumeOf
 import tech.musxi.player.widget.pickLatestWidgetResume
 import tech.musxi.player.widget.widgetSnapshotOf
@@ -535,7 +534,7 @@ internal fun MainShell(
                 }
             }
             ShellLaunchAction.OPEN_PLAYER, ShellLaunchAction.RESUME_PLAYER -> {
-                when (openDesktopPlayback(app, action == ShellLaunchAction.RESUME_PLAYER)) {
+                when (app.desktopQueueRestore.open(action == ShellLaunchAction.RESUME_PLAYER)) {
                     DesktopPlaybackResult.READY -> showPlayer = true
                     DesktopPlaybackResult.UNAVAILABLE -> notice.show("暂无可继续播放的曲目，请在曲库中选择或恢复队列")
                     DesktopPlaybackResult.SUPERSEDED -> Unit

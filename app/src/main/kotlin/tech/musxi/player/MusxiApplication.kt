@@ -62,7 +62,7 @@ open class MusxiApplication : Application(), PlaybackHost {
             journalStore = tech.musxi.core.localaudio.FileLocalAudioPlaybackJournalStore(
                 java.io.File(filesDir, "local-audio-playback-v1")),
             onNewIntent = {
-                desktopPlaybackRequests.invalidate()
+                desktopQueueRestore.invalidate()
                 cancelPlatformPlaybackWork()
             })
     }
@@ -236,7 +236,7 @@ open class MusxiApplication : Application(), PlaybackHost {
         }) }
     val playbackJournal: tech.musxi.core.playback.PlaybackJournalBrowser by lazy { tech.musxi.core.playback.PlaybackJournalBrowser(
         accounts::playbackIdentity, accounts::playbackJournal, { saved, result ->
-            desktopPlaybackRequests.invalidate()
+            desktopQueueRestore.invalidate()
             localAudioPlayback.cancelPendingPlay()
             queuePlayback.restore(saved, result)
         }) }
@@ -298,7 +298,7 @@ open class MusxiApplication : Application(), PlaybackHost {
             it.phase == tech.musxi.core.account.AccountPhase.CONNECTED
         }?.generation
     }, playback::restoreQueue, {
-        desktopPlaybackRequests.invalidate()
+        desktopQueueRestore.invalidate()
         playbackJournal.cancelRestore(); localAudioPlayback.cancelPendingPlay()
     },
         loadQueueHead = { playlist, song, known, result ->
@@ -311,7 +311,7 @@ open class MusxiApplication : Application(), PlaybackHost {
         enqueueBatch = { songs, at, batchId, epoch, result -> playback.enqueueBatch(songs, at, batchId, epoch, result) },
         currentQueueEpoch = { playback.queueState.value.queueEpoch }) }
     val queuePlayback get() = queuePlaybackHolder.value
-    internal val desktopPlaybackRequests = tech.musxi.player.widget.DesktopPlaybackRequests()
+    internal val desktopQueueRestore = tech.musxi.player.widget.DesktopQueueRestore(this)
     internal fun restoreLocalFromDesktop(saved: tech.musxi.core.localaudio.SavedLocalAudioQueue,
         playWhenReady: Boolean, isCurrent: () -> Boolean, result: (Result<Unit>) -> Unit) {
         cancelPlatformPlaybackWork()
@@ -323,7 +323,7 @@ open class MusxiApplication : Application(), PlaybackHost {
     }
     override fun onLocalPlaybackRequested() { cancelPlatformPlaybackWork() }
     override fun onPlaybackStopRequested() {
-        desktopPlaybackRequests.invalidate()
+        desktopQueueRestore.invalidate()
         localAudioPlayback.cancelPendingPlay()
         localAudioPlayback.deactivateQueue()
         cancelPlatformPlaybackWork()

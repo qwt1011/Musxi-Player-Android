@@ -138,7 +138,7 @@ object PlaybackWidgetSync {
             app.localAudioPlayback.savedQueue,
             app.localAudio.state,
         ) { onlineJournals, localSaved, localState ->
-            val localCandidate = localWidgetResumeOf(localSaved, localState.items, localState.progress) { item ->
+            val localCandidate = localWidgetResumeOf(localSaved, localState) { item ->
                 app.localAudio.displayArtworkFile(item)?.absolutePath
             }
             pickLatestWidgetResume(onlineJournals, localCandidate)
@@ -305,8 +305,7 @@ object PlaybackWidgetSync {
 internal fun currentWidgetResumeCandidate(app: MusxiApplication): WidgetResumeCandidate? {
     val localCandidate = localWidgetResumeOf(
         saved = app.localAudioPlayback.savedQueue.value,
-        items = app.localAudio.state.value.items,
-        progress = app.localAudio.state.value.progress,
+        library = app.localAudio.state.value,
     ) { item -> app.localAudio.displayArtworkFile(item)?.absolutePath }
     return pickLatestWidgetResume(app.playbackJournal.state.value, localCandidate)
 }

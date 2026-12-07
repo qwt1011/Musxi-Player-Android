@@ -3,10 +3,7 @@ package tech.musxi.player.ui.pairing
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
-import android.graphics.ImageDecoder
 import android.net.Uri
-import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -176,16 +173,7 @@ fun PcPairingScannerPage(
         scope.launch {
             val text = withContext(Dispatchers.IO) {
                 runCatching {
-                    val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        val src = ImageDecoder.createSource(context.contentResolver, uri)
-                        ImageDecoder.decodeBitmap(src) { decoder, _, _ ->
-                            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                            decoder.isMutableRequired = false
-                        }
-                    } else {
-                        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-                    }
-                    bitmap?.let { bmp ->
+                    QrCodeDecoder.decodeGalleryBitmap(context.contentResolver, uri)?.let { bmp ->
                         try {
                             QrCodeDecoder.decodeBitmap(bmp)
                         } finally {

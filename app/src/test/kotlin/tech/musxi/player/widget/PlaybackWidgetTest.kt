@@ -25,6 +25,7 @@ import tech.musxi.core.account.Platform
 import tech.musxi.core.library.MediaKey
 import tech.musxi.core.library.SongSummary
 import tech.musxi.core.localaudio.LocalAudioItem
+import tech.musxi.core.localaudio.LocalAudioLibraryState
 import tech.musxi.core.localaudio.LocalAudioMetadata
 import tech.musxi.core.localaudio.LocalAudioProgress
 import tech.musxi.core.localaudio.LocalImportMode
@@ -414,7 +415,8 @@ class PlaybackWidgetTest {
             Platform.KUGOU to PlaybackJournalState(),
             Platform.QQ to PlaybackJournalState(),
         )
-        val olderLocal = localWidgetResumeOf(localQueueNewer.copy(savedAtEpochMs = 1_000L), listOf(localItem)) { "/tmp/art.png" }
+        val library = LocalAudioLibraryState(items = listOf(localItem))
+        val olderLocal = localWidgetResumeOf(localQueueNewer.copy(savedAtEpochMs = 1_000L), library) { "/tmp/art.png" }
         val pickedOnline = pickLatestWidgetResume(journals, olderLocal)
         assertNotNull(pickedOnline)
         assertEquals("晴天", pickedOnline!!.title)
@@ -422,16 +424,19 @@ class PlaybackWidgetTest {
 
         val savedLocal = localQueueNewer.copy(savedAtEpochMs = 1_000L)
         val latestProgress = LocalAudioProgress(localId, 119_000L, false, 3_000L)
-        val updatedLocal = localWidgetResumeOf(savedLocal, listOf(localItem), listOf(latestProgress)) { null }
+        val latestLibrary = library.copy(progress = listOf(latestProgress))
+        val updatedLocal = localWidgetResumeOf(savedLocal, latestLibrary) { null }
         assertEquals(119_000L, updatedLocal?.positionMs)
         assertEquals(3_000L, updatedLocal?.savedAtEpochMs)
-        assertEquals(WidgetResumeSource.Local, pickLatestWidgetResume(journals, updatedLocal)?.source)
-        val completedLocal = localWidgetResumeOf(savedLocal, listOf(localItem), listOf(latestProgress.copy(completed = true))) { null }
+        val latestResume = pickLatestWidgetResume(journals, updatedLocal)
+        assertEquals(WidgetResumeSource.Local, latestResume?.source)
+        assertEquals("上次听到 01:59", widgetSnapshotOf(PlaybackState(), LyricsState(), resume = latestResume).resumeHint)
+        val completedLocal = localWidgetResumeOf(savedLocal, library.copy(progress = listOf(latestProgress.copy(completed = true)))) { null }
         assertEquals(0L, completedLocal?.positionMs)
-        val untouched = localWidgetResumeOf(savedLocal.copy(useStoredProgress = false), listOf(localItem), listOf(latestProgress)) { null }
+        val untouched = localWidgetResumeOf(savedLocal.copy(useStoredProgress = false), latestLibrary) { null }
         assertEquals(savedLocal.positionMs, untouched?.positionMs)
 
-        val newerLocal = localWidgetResumeOf(localQueueNewer, listOf(localItem)) { "/tmp/local-art.png" }
+        val newerLocal = localWidgetResumeOf(localQueueNewer, library) { "/tmp/local-art.png" }
         val pickedLocal = pickLatestWidgetResume(journals, newerLocal)
         assertNotNull(pickedLocal)
         assertEquals("夜雨声", pickedLocal!!.title)

@@ -4,9 +4,9 @@
 
 ## 用户安排与工作范围
 
-- 12-07 安卓分支 `android/development-20261205` 的重构前本地基线为 `bb1f8af`。后续本地提交按批次收口账号请求和持久化（`1b7ba55`）、播放队列发布和恢复归属（`5e579b5`）、本地库传输和队列准备及平台共用底层代码。各批自动验证日志见 `.local/artifacts/backend-refactor/`。保留七个 Gradle 模块、前端契约及旧 SQLite schema。PC 扫码 [上游 PR #34](https://github.com/Miloscovo/Musxi-Player/pull/34) 的四项 CI 已通过。
-- 前端抛光差异已补做静态轻量复核。微件工坊的「上次听到」预览仍可能落后于桌面的本地进度，待确认是否同步。相册扫码先解码原尺寸再缩到长边 1,600 像素，超大原图的解码内存待验证。状态栏译文沿用 [Lyricon 接入约定](backend-requests-20261205.md)，应用内翻译开关启用时使用 `AUTO`，外发译文只认 `SHOW`，如需调整须先确认设置语义。
-- 发版前在 PJF110 保留数据覆盖安装同一个 debug 包，点验扫码、微件冷启动续播、状态栏歌词、本地 DSF／CUE。待验包为 `.local/artifacts/backend-refactor/musxi-pjf110-debug.apk`，对应第 4 批 3,476 项通过的 `-Test` 构建，SHA-256 为 `b98c4339cf7f49000031a49a6bca98b217446e8fade0f4a7e3ffa35193889ff0`。使用真实 Lyricon 接收端检查逐行显示、切歌／换源、暂停／关闭开关、服务退出清词、接收端重连和开关关闭后的恢复，分别记录握手与系统展示。设备结果确认通过后才启动 v0.3.2 整理。
+- 12-07 安卓分支 `android/development-20261205` 的重构前本地基线为 `bb1f8af`。后续本地提交按批次收口账号请求和持久化（`1b7ba55`）、播放队列发布和恢复归属（`5e579b5`）、本地库传输和队列准备及平台共用底层代码（`3bd2c32`）。各批自动验证日志见 `.local/artifacts/backend-refactor/`。保留七个 Gradle 模块、前端契约及旧 SQLite schema。PC 扫码 [上游 PR #34](https://github.com/Miloscovo/Musxi-Player/pull/34) 的四项 CI 已通过。
+- 实机验收前补齐两项前端复核：微件工坊与桌面微件使用同一份 SQLite 曲库快照读取最新本地进度；相册扫码在解码期将长边限制在 1,600 像素内，Android 8 使用 `BitmapFactory` 的二次幂采样。状态栏译文沿用 [Lyricon 接入约定](backend-requests-20261205.md)，应用内翻译开关启用时使用 `AUTO`，外发译文只认 `SHOW`。
+- 发版前在 PJF110 保留数据覆盖安装 `.local/artifacts/pjf110-acceptance/musxi-pjf110-debug.apk`，按同目录验证记录核对 SHA-256，用同一包点验扫码、微件冷启动续播、状态栏歌词、本地 DSF／CUE。使用真实 Lyricon 接收端检查逐行显示、切歌／换源、暂停／关闭开关、服务退出清词、接收端重连和开关关闭后的恢复，分别记录握手与系统展示。设备结果确认通过后才启动 v0.3.2 整理。
 
 - 12-07 安卓 ↔ PC 局域网端到端加密扫码登录与桌面微件收尾：
   - 安卓 ↔ PC 局域网端到端加密扫码登录（CameraX + ZXing 纯开源扫码、4 位核对码确认、单平台与批量同步）：确认浮卡移至 `MainShell` `overPlayer` 层并修复退场画面滞留；网易云、酷狗与 QQ（PC 端已改为默认开放，移除 `MUSXI_PAIRING_ENABLE_QQ` 门禁）三平台均已在 PJF110 与本地 PC 预览包上实机扫码登录通过。

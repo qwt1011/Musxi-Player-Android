@@ -11,7 +11,7 @@ import android.graphics.Shader
 import androidx.compose.ui.graphics.toArgb
 import tech.musxi.core.account.Platform
 import tech.musxi.core.localaudio.LocalAudioItem
-import tech.musxi.core.localaudio.LocalAudioProgress
+import tech.musxi.core.localaudio.LocalAudioLibraryState
 import tech.musxi.core.localaudio.SavedLocalAudioQueue
 import tech.musxi.core.lyrics.LyricLine
 import tech.musxi.core.lyrics.LyricsState
@@ -75,18 +75,17 @@ internal fun formatWidgetPosition(positionMs: Long): String {
 
 internal fun localWidgetResumeOf(
     saved: SavedLocalAudioQueue?,
-    items: List<LocalAudioItem>,
-    progress: List<LocalAudioProgress> = emptyList(),
+    library: LocalAudioLibraryState,
     artworkPathOf: (LocalAudioItem) -> String?,
 ): WidgetResumeCandidate? {
     val queue = saved ?: return null
     val entry = queue.entries.getOrNull(queue.index) ?: return null
-    val item = items.firstOrNull { it.id == entry.audioId } ?: return null
+    val item = library.items.firstOrNull { it.id == entry.audioId } ?: return null
     val title = item.displayName?.takeIf { it.isNotBlank() }
         ?: item.metadata.title?.takeIf { it.isNotBlank() }
         ?: item.metadata.fileName.substringBeforeLast('.').ifBlank { item.metadata.fileName }
     val artist = item.metadata.creator?.takeIf { it.isNotBlank() } ?: "本地音频"
-    val checkpoint = if (queue.useStoredProgress) progress.firstOrNull { it.audioId == entry.audioId } else null
+    val checkpoint = if (queue.useStoredProgress) library.progress.firstOrNull { it.audioId == entry.audioId } else null
     return WidgetResumeCandidate(
         title = title,
         artist = artist,

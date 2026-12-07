@@ -1303,12 +1303,13 @@ internal fun MainShell(
                         }
                         val onlineJournals by app.playbackJournal.state.collectAsStateWithLifecycle()
                         val localSavedQueue by app.localAudioPlayback.savedQueue.collectAsStateWithLifecycle()
-                        val localItems by app.localAudio.state.collectAsStateWithLifecycle()
+                        val localLibrarySnapshot by app.localAudio.state.collectAsStateWithLifecycle()
                         val localArtPath = remember(playback.localAudio, settings.localArtworkMode) {
                             playback.localAudio?.let(app.localAudio::displayArtworkFile)?.absolutePath
                         }
-                        val widgetPreview = remember(playback, lyricsState, localArtPath, onlineJournals, localSavedQueue, localItems.items, settings.localArtworkMode) {
-                            val localResume = localWidgetResumeOf(localSavedQueue, localItems.items) { item ->
+                        val widgetPreview = remember(playback, lyricsState, localArtPath, onlineJournals, localSavedQueue,
+                            localLibrarySnapshot.items, localLibrarySnapshot.progress, settings.localArtworkMode) {
+                            val localResume = localWidgetResumeOf(localSavedQueue, localLibrarySnapshot) { item ->
                                 app.localAudio.displayArtworkFile(item)?.absolutePath
                             }
                             val resume = pickLatestWidgetResume(onlineJournals, localResume)

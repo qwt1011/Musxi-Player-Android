@@ -59,6 +59,7 @@ class MusxiPlaybackService : MediaSessionService() {
     private val playbackModeLock = Mutex()
     private val main = Handler(Looper.getMainLooper())
     private var mediaCardLyricsPublisher: MediaCardLyricsPublisher? = null
+    private var statusBarLyricsPublisher: StatusBarLyricsPublisher? = null
     private val recovery = QueueRecoveryPolicy()
     private var activeGeneration: Long? = null
     private var activeMediaId: String? = null
@@ -71,6 +72,7 @@ class MusxiPlaybackService : MediaSessionService() {
     private var automaticTransitions = 0
     private var destroyed = false
     private val host get() = application as PlaybackHost
+    private var restoringLocalQueue = false
     private val selection get() = host.sourceSelection
     private var queueSongs: List<SongSummary> = emptyList()
     private var localEntries: List<LocalAudioQueueEntry> = emptyList()
@@ -353,6 +355,7 @@ class MusxiPlaybackService : MediaSessionService() {
     }
     override fun onCreate() {
         super.onCreate()
+        restoringLocalQueue = host.localAudioPlayback != null
         diagnostic(Stage.SERVICE_CREATED)
         setListener(object : MediaSessionService.Listener {
             override fun onForegroundServiceStartNotAllowedException() = onForegroundStartRejected()
@@ -803,8 +806,18 @@ class MusxiPlaybackService : MediaSessionService() {
                 ?.takeIf { provider.generationFor(it.first) == it.second }?.first
         }
         scope.launch { host.mediaCardLyrics.collect { mediaCardLyricsPublisher?.update(it) } }
+        host.statusBarLyricsBridge?.let { bridge ->
+            statusBarLyricsPublisher = StatusBarLyricsPublisher(player, main, liveSource = {
+                val phase = selection.state.value.phase
+                if (isLocal || failure != null || !playbackWanted || phase == SourceSelectionPhase.SEARCHING ||
+                    phase == SourceSelectionPhase.CHOOSING || phase == SourceSelectionPhase.FAILED) null
+                else currentTicket()?.let(sources::currentSource)
+                    ?.takeIf { provider.generationFor(it.first) == it.second }?.first
+            }, ticket = ::currentTicket, delivery = bridge.open())
+            scope.launch { host.statusBarLyricsInput.collect { statusBarLyricsPublisher?.update(it) } }
+        }
         scope.launch { host.localAudioPlayback?.changes?.collect { refreshLocalPreferences() } }
-        scope.launch { selection.state.collect { sessionPlayer.refresh() } }
+        scope.launch { selection.state.collect { sessionPlayer.refresh(); statusBarLyricsPublisher?.refresh() } }
         scope.launch {
             provider.authorization.collect {
                 if (isLocal) return@collect
@@ -838,10 +851,12 @@ class MusxiPlaybackService : MediaSessionService() {
         val restoreEpoch = queueEpoch
         val restoreRecovery = recoveryEpoch
         host.localAudioPlayback?.let { localHost ->
+            publish()
             diagnostic(Stage.RESTORE_CHECKING)
             localHost.restoreQueue { restored ->
                 main.post {
                     if (destroyed) return@post
+                    restoringLocalQueue = false
                     when {
                         queueEpoch != restoreEpoch || recoveryEpoch != restoreRecovery || player.mediaItemCount != 0 ->
                             diagnostic(Stage.RESTORE_SUPERSEDED)
@@ -853,6 +868,7 @@ class MusxiPlaybackService : MediaSessionService() {
                                 diagnostic(Stage.RESTORE_SUPERSEDED)
                         }
                     }
+                    publish()
                 }
             }
         }
@@ -994,6 +1010,7 @@ class MusxiPlaybackService : MediaSessionService() {
                 player.pause(); player.stop(); player.clearMediaItems(); publish()
             }
             is QueueCommandMailbox.Action.Replace -> {
+                if (!action.isCurrent()) return SessionResult(SessionError.ERROR_INVALID_STATE)
                 val queue = action.queue
                 if (queue.songs.isEmpty() || action.positionMs !in 0..86_400_000 ||
                     (action.repeatMode != null && action.repeatMode !in setOf("OFF", "ONE", "ALL")))
@@ -1778,10 +1795,12 @@ class MusxiPlaybackService : MediaSessionService() {
 
 
     private fun publish() {
+        statusBarLyricsPublisher?.refresh()
         syncAudioInfo()
         publishQueue()
         refreshSessionState?.invoke()
         session?.setSessionExtras(Bundle().apply {
+            putBoolean(EXTRA_RESTORING_LOCAL_QUEUE, restoringLocalQueue)
             putString(EXTRA_FAILURE, failure?.name); putString(EXTRA_SKIPPED, lastSkipped?.name)
             val platform = playingSource?.song?.key?.platform ?: queueSongs.getOrNull(player.currentMediaItemIndex)?.key?.platform
             val reason = failure?.let { coarse ->
@@ -1821,6 +1840,7 @@ class MusxiPlaybackService : MediaSessionService() {
     override fun onDestroy() {
         diagnostic(Stage.SERVICE_DESTROYED)
         mediaCardLyricsPublisher?.close(); mediaCardLyricsPublisher = null
+        statusBarLyricsPublisher?.close(); statusBarLyricsPublisher = null
         sleepTimer?.close(); sleepTimer = null
         checkpoint()
         qualitySwitch?.result?.set(qualityFailure(PlaybackFailure.AUTH_REQUIRED)); qualitySwitch = null
@@ -1872,6 +1892,7 @@ class MusxiPlaybackService : MediaSessionService() {
         const val EXTRA_SLEEP_MODE = "musxi.sleepMode"
         const val EXTRA_SLEEP_DURATION = "musxi.sleepDurationMs"
         const val EXTRA_CURRENT_TICKET = "musxi.currentTicket"
+        internal const val EXTRA_RESTORING_LOCAL_QUEUE = "musxi.restoringLocalQueue"
         const val EXTRA_QUALITY_ID = "musxi.qualityId"
         const val EXTRA_QUALITY_NAME = "musxi.qualityName"
         const val EXTRA_QUALITY_IDS = "musxi.qualityIds"

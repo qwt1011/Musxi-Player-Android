@@ -1,8 +1,18 @@
 # 当前开发接续
 
-更新：2026-12-05。本文维护当前任务和验证基线；能力完成度统一看[状态矩阵](feature-status.md)，接口看[总览](frontend-contract.md)，旧交接和日期证据看[历史索引](history/README.md)。旧记录中的“当前”“下一步”和队列快照不构成新任务或授权。
+更新：2026-12-07。本文维护当前任务和验证基线；能力完成度统一看[状态矩阵](feature-status.md)，接口看[总览](frontend-contract.md)，旧交接和日期证据看[历史索引](history/README.md)。旧记录中的“当前”“下一步”和队列快照不构成新任务或授权。
 
 ## 用户安排与工作范围
+
+- 12-07 已批准四批安卓后端重构路线，保留七个模块、现有前端契约和持久化兼容。第一批先收口扫码投递与微件冷启动，验证后由所有者确认本地基线，再进入账号与请求生命周期重构。PC 扫码对应 [上游 PR #34](https://github.com/Miloscovo/Musxi-Player/pull/34)。
+- 重构收尾及 v0.3.2 验收需逐文件复核仍未完整审阅的前端抛光差异。使用同一待验包检查真实 Lyricon 接收端的逐行显示、切歌／换源、暂停／关闭开关、服务退出清词、接收端重连和开关关闭后的恢复。实际结果分别记录握手与系统展示。
+
+- 12-07 安卓 ↔ PC 局域网端到端加密扫码登录与桌面微件收尾：
+  - 安卓 ↔ PC 局域网端到端加密扫码登录（CameraX + ZXing 纯开源扫码、4 位核对码确认、单平台与批量同步）：确认浮卡移至 `MainShell` `overPlayer` 层并修复退场画面滞留；网易云、酷狗与 QQ（PC 端已改为默认开放，移除 `MUSXI_PAIRING_ENABLE_QQ` 门禁）三平台均已在 PJF110 与本地 PC 预览包上实机扫码登录通过。
+  - 桌面微件续播继承与一键添加缺口：微件空闲态与点击回弹已继承最近一次在线／本地队列（曲目、来源、上次进度与封面），长按图标新增扫码快捷方式；从桌面手动添加 4×1／4×2／2×2 三种尺寸正常。**已知缺口**：ColorOS 16（PJF110）上微件工坊点击「添加到桌面」调用 `AppWidgetManager.requestPinAppWidget` 时，`com.android.launcher/com.android.launcher3.dragndrop.AddItemActivity` 虽已拉起但约 11–44 ms 内静默退出（无异常日志）；移除 `EXTRA_APPWIDGET_PREVIEW`、声明 `INSTALL_SHORTCUT` 并补齐三套静态矢量 `android:previewImage` 后仍复现。工坊现按实际绑定回调与微件 ID 增量判定，未确认添加时明确弹出「尚未添加到桌面」手动添加指引。
+  - 本轮基线：`pwsh -NoProfile -File build.ps1 -Test` 七模块 3,464 项全过、`build.ps1 -ReleaseCheck`（`:app:lintRelease`）与 `scripts/check-docs.ps1` 通过，PJF110 已保留数据装机开发包 `F1D87FAC…`；PC 预览构建位于 `C:\text\Musxi-Player\Musxi-Player\build\lan-pairing-preview\`。未提交、未推送、未发布。
+
+- 12-05 [状态栏／灵动岛歌词](backend-requests-20261205.md)后端已交付：默认关闭的持久化开关与锁屏三态独立；Lyricon Provider 0.1.70 接入 Android 9+，只外发有效播放中匹配当前音源的当前歌词。前端接 `app.settings`、`setStatusBarLyricsEnabled` 及 `app.statusBarLyricsStatus`；握手不等于已显示。SuperLyric 暂缓。隔离快照统一 3,391 项全过、Lint 0 错误／173 警告；未改并行前端、未装机或提交。接口和验证证据见需求单。
 
 - 12-05 用户授权把 v0.3.1 以来的前后端成果同步到安卓仓库，并向 PC 上游 `android/development` 提交新 PR；本轮不发布 v0.3.2。对外范围及验证边界见[开发更新记录](android-development-update-20261205.md)。此前安卓 PR #1 和 PC PR #31 已合并，下文对应历史记录的 OPEN 是当时状态。
 
@@ -220,3 +230,4 @@ CC按[裁切交付](backend-requests-20261112.md#交付说明)把摆正后预览
 - 网易云整单订阅缺兼容 SDK v2 提供者，当前写前 `verification_required`；酷狗整单订阅未开放；旧 QQ 创建不确定 marker 保留，禁止自动重试或按标题猜 ID。QQ／网易云普通自建创建及删除已于11-13补验通过，不将旧 marker 等同于当前创建未实现。QQ 普通改名已单设备往返，仍需复杂元数据及跨账号验证。
 - 三平台 KRC/QRC/YRC 后端已有 11-07 单台 Android 16 实际歌词与缓存证据，逐字页面和听音对齐待接；旧包结果不证明本地音频解码或当前包听音。
 - v0.2与上游PR #28为本次发布前基线；当前用户已授权发布v0.3，结果见[v0.3说明](android-v0.3-release.md)。旧基线与后续提交细节在[整理前交接快照](history/next-session-handoff-through-20261108.md)，不因此自动合并上游PR或操作其他项目。
+- ColorOS 16（PJF110）桌面微件应用内一键添加（`requestPinAppWidget`）受系统桌面 `AddItemActivity` 静默退出影响尚未打通，手动从桌面双指捏合添加 4×1／4×2／2×2 正常；应用内已提供准确未添加检测与手动指引。后续如在其他 OEM 机型验证或定位 ColorOS 特定限制再补。

@@ -16,7 +16,10 @@ import tech.musxi.core.account.*
 import tech.musxi.core.library.*
 import tech.musxi.core.lyrics.*
 import tech.musxi.core.diagnostics.*
+import tech.musxi.core.pairing.*
 import tech.musxi.neteaseloginpoc.NeteaseApi
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.ScheduledExecutorService
@@ -43,6 +46,7 @@ class AccountRepository internal constructor(
     private val officialLoginCompleted: (Platform, Long) -> Unit = { _, _ -> },
     private val officialLoginLaunching: (Platform, Long) -> Unit = { _, _ -> },
     private val officialLoginDiagnostic: (String) -> Unit = {},
+    private val pcPairingClient: PcPairingClient = PcPairingClient(),
 ) {
     constructor(context: Context, officialLoginCompleted: (Platform, Long) -> Unit = { _, _ -> },
         officialLoginLaunching: (Platform, Long) -> Unit = { _, _ -> },
@@ -65,6 +69,7 @@ class AccountRepository internal constructor(
     private val membershipRequests = mutableMapOf<Platform, Long>() // every access holds gate
     private val membershipRefreshGate = MembershipRefreshGate(SystemClock::elapsedRealtime)
     private val playbackSearch = Executors.newFixedThreadPool(2)
+    private val pairingExecutor = Executors.newSingleThreadExecutor()
     private val requests = RequestLanes(queue, Executors.newSingleThreadExecutor(), playbackSearch)
     private val main = Handler(Looper.getMainLooper())
     private val requestMetrics = RequestMetrics(SystemClock::elapsedRealtime)
@@ -466,6 +471,93 @@ class AccountRepository internal constructor(
                 override fun onLost(network: Network) = changed()
             })
             changed()
+        }
+    }
+
+    /**
+     * Encrypts and sends currently signed-in local sessions for [selectedPlatforms] to the paired
+     * Musxi PC over LAN. Credentials never leave `:accounts` in plaintext and are never logged.
+     */
+    fun submitPcPairing(
+        request: PcPairingRequest,
+        selectedPlatforms: Set<Platform>,
+        allowLoopback: Boolean = false,
+        onResult: (Result<PcPairingOutcome>) -> Unit,
+    ) {
+        val ordered = request.platforms.filter { it in selectedPlatforms }
+        if (ordered.isEmpty() || ordered.size != selectedPlatforms.size) {
+            main.post { onResult(Result.failure(java.io.IOException("请选择有效的同步平台"))) }
+            return
+        }
+        if (request.mode == PcPairingMode.SINGLE && ordered.size != 1) {
+            main.post { onResult(Result.failure(java.io.IOException("单平台配对只能选择一个平台"))) }
+            return
+        }
+        data class Snapshot(val platform: Platform, val generation: Long, val session: Any)
+        val snapshots = synchronized(gate) {
+            ordered.map { platform ->
+                val state = states.value.getValue(platform)
+                val session = sessions[platform]
+                if (state.phase != AccountPhase.CONNECTED || session == null) {
+                    main.post { onResult(Result.failure(java.io.IOException("请先在手机端登录所选平台"))) }
+                    return
+                }
+                Snapshot(platform, state.generation, session)
+            }
+        }
+        fun verifySnapshots() = synchronized(gate) {
+            if (snapshots.any { (platform, generation, session) ->
+                    val state = states.value.getValue(platform)
+                    state.phase != AccountPhase.CONNECTED || state.generation != generation || sessions[platform] !== session
+                }) throw java.io.IOException("手机端登录状态已变化，请重新选择要同步的账号")
+        }
+        pairingExecutor.execute {
+            val outcome = runCatching {
+                verifySnapshots()
+                val accountsJson = JSONArray()
+                for ((platform, _, session) in snapshots) {
+                    val entry = when (platform) {
+                        Platform.NETEASE -> {
+                            val s = session as NeteaseApi.Session
+                            JSONObject()
+                                .put("platform", "netease")
+                                .put("cookies", s.toJson().getJSONObject("cookies"))
+                        }
+                        Platform.KUGOU -> {
+                            val s = session as tech.musxi.loginpoc.KugouApi.Session
+                            JSONObject()
+                                .put("platform", "kugou")
+                                .put("token", s.token)
+                                .put("userId", s.userId)
+                        }
+                        Platform.QQ -> {
+                            val s = session as tech.musxi.qqloginpoc.QqMusicApi.Session
+                            JSONObject()
+                                .put("platform", "qq")
+                                .put("credential", s.toJson().getJSONObject("credential"))
+                        }
+                    }
+                    accountsJson.put(entry)
+                }
+                val payload = PcPairingCrypto.buildPayloadJson(
+                    sessionId = request.sessionId,
+                    code = request.code,
+                    sentAtMs = System.currentTimeMillis(),
+                    accounts = accountsJson,
+                )
+                val envelope = PcPairingCrypto.seal(
+                    payloadJson = payload,
+                    sessionId = request.sessionId,
+                    code = request.code,
+                    pcPubB64Url = request.pcPubKeyB64Url,
+                )
+                pcPairingClient.submit(request, envelope, allowLoopback = allowLoopback, beforeSend = ::verifySnapshots)
+            }.recoverCatching { err ->
+                val msg = (err as? java.io.IOException)?.message?.takeIf { it.isNotBlank() }
+                    ?: "连接电脑端配对失败，请重试"
+                throw java.io.IOException(msg)
+            }
+            main.post { onResult(outcome) }
         }
     }
 

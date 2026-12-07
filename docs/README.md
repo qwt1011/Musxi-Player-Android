@@ -6,7 +6,7 @@
 
 [v0.3.1 之后的开发更新](android-development-update-20261205.md)：汇总本地曲库、横屏与分屏、歌词与锁屏、播放模式和账号保护，以及自动验证和真机覆盖范围。暂无新正式版。
 
-**前端（12-01 起）**：[前端优化路线图](frontend-roadmap-20261201.md)是前端任务的唯一计划和进度入口，按"底子 → 待接页面 → 手感和精致感 → 横屏分屏"推进。接手前端先读[前端接手指南](frontend-handoff-guide.md)；依据是[前端现状审查](frontend-audit-20261201.md)、[待接页面接口盘点](frontend-pending-pages-20261201.md)和[MeiloX 27d8267 借鉴](reference-meilox-20261201.md)（附[调研笔记](reference/meilox-27d8267-frontend-notes.md)）。后端配套见[12-01 需求单](backend-requests-20261201.md)（已交付）、[12-03 需求单](backend-requests-20261203.md)。
+**前端（12-01 起）**：[前端优化路线图](frontend-roadmap-20261201.md)是前端任务的唯一计划和进度入口，按"底子 → 待接页面 → 手感和精致感 → 横屏分屏"推进；收官后的持续打磨（浅色统一、「我的」重构、G2 连续圆角与全局文案润色）见[12-05 前端打磨与接续计划](frontend-polish-plan-20261205.md)，后续五大新方向与梯队规划见[12-06 前端下一阶段方向规划](frontend-next-frontiers-20261206.md)。接手前端先读[前端接手指南](frontend-handoff-guide.md)；依据是[前端现状审查](frontend-audit-20261201.md)、[待接页面接口盘点](frontend-pending-pages-20261201.md)和[MeiloX 27d8267 借鉴](reference-meilox-20261201.md)（附[调研笔记](reference/meilox-27d8267-frontend-notes.md)）。后端配套见[12-01 需求单](backend-requests-20261201.md)（已交付）、[12-03 需求单](backend-requests-20261203.md)、[12-05 需求单](backend-requests-20261205.md)。
 
 [全局播放模式记忆](backend-playback-mode-memory-20261128.md)：独立保存最后的顺序／随机／单曲循环选择，三平台与本地共用，明确全局偏好与旧队列恢复的优先级；沿用现有菜单。
 

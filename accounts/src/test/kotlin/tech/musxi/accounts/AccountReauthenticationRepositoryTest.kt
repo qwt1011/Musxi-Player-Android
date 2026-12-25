@@ -41,7 +41,7 @@ class AccountReauthenticationRepositoryTest {
         override fun membership(session: Any) = Membership()
         override fun create(): LoginRequest {
             creates++
-            return LoginRequest(Any(), Intent(Intent.ACTION_VIEW))
+            return LoginRequest("fixture-key", Intent(Intent.ACTION_VIEW))
         }
         override fun poll(request: LoginRequest) = PollResult.Complete(candidate)
         override fun importBrowserSession(header: String): Any = candidate
@@ -214,10 +214,74 @@ class AccountReauthenticationRepositoryTest {
             val owner = repository.playbackIdentity(platform)!!.owner
             drivers.getValue(platform).candidate = Session("8")
             launch(platform); complete(platform); settle()
+            if (platform == Platform.KUGOU) {
+                assertEquals("7", state(platform).profile!!.id)
+                assertSame(drivers.getValue(platform).original, drivers.getValue(platform).saved)
+                val prompt = requireNotNull(repository.kugouLogin.prompt.value)
+                assertEquals("Fixture", prompt.switchTo)
+                repository.confirmKugouSwitch(prompt.token); settle()
+                assertNull(repository.kugouLogin.prompt.value)
+            }
             assertEquals("8", state(platform).profile!!.id)
             assertNotEquals(owner, repository.playbackIdentity(platform)!!.owner)
             assertEquals(0, drivers.getValue(platform).clears)
         }
+    }
+
+    @Test fun missingConceptHandlerCanSwitchToQrWithoutNewRequestOrCredentials() {
+        val platform = Platform.KUGOU
+        val driver = drivers.getValue(platform)
+        var launches = 0
+        assertTrue(repository.connectKugou(KugouChannel.CONCEPT, true) { launches++ })
+        settle()
+        val first = requireNotNull(repository.kugouLogin.prompt.value)
+        assertNotNull(first.message)
+        assertEquals(0, launches)
+        repository.retryKugou(first.token, KugouChannel.QR) { launches++ }
+        settle()
+        val qr = requireNotNull(repository.kugouLogin.prompt.value)
+        assertNotNull(qr.qr)
+        assertEquals(first.token, qr.token)
+        assertEquals(1, driver.creates)
+        assertSame(driver.original, driver.saved)
+        complete(platform); settle()
+        assertEquals(KugouChannel.QR, repository.kugouLogin.lastChannel)
+        assertNull(repository.kugouLogin.prompt.value)
+        assertSame(driver.candidate, driver.saved)
+        repository.retryKugou(first.token, KugouChannel.QR) { launches++ }
+        settle()
+        assertNull(repository.kugouLogin.prompt.value)
+    }
+
+    @Test fun qrCancelInvalidatesPendingAndCannotOverrideNextGeneration() {
+        val platform = Platform.KUGOU
+        assertTrue(repository.connectKugou(KugouChannel.QR, true) {})
+        settle()
+        val token = state(platform).generation
+        repository.cancelKugou(token)
+        assertTrue(repository.connectKugou(KugouChannel.QR, true) {})
+        settle()
+        repository.cancelKugou(token)
+        repository.confirmKugouSwitch(token)
+        settle()
+        assertNotEquals(token, repository.kugouLogin.prompt.value?.token)
+        assertEquals(AccountPhase.WAITING_CONFIRMATION, state(platform).phase)
+        assertSame(drivers.getValue(platform).original, drivers.getValue(platform).saved)
+        repository.cancel(platform)
+    }
+
+    @Test fun cancellingKugouSwitchRejectsLateConfirmationAndRestoresOriginal() {
+        val platform = Platform.KUGOU
+        val driver = drivers.getValue(platform)
+        driver.candidate = Session("8")
+        launch(platform); complete(platform); settle()
+        val token = requireNotNull(repository.kugouLogin.prompt.value).token
+        repository.cancelKugou(token)
+        repository.confirmKugouSwitch(token); settle()
+        assertSame(driver.original, driver.saved)
+        assertNull(repository.kugouLogin.prompt.value)
+        assertEquals(AccountPhase.CONNECTED, state(platform).phase)
+        assertEquals("7", state(platform).profile!!.id)
     }
 
     @Test fun cancellationDuringCandidateVerificationRejectsItsLateSession() {

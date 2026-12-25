@@ -94,8 +94,13 @@ public final class KugouApi {
     public static final class Membership {
         /** 1 confirmed active, 0 confirmed inactive, -1 insufficient or invalid data. */
         public final int isVip;
+        public final String name;
         public final Long expiresAtEpochMs;
         public Membership(int isVip, Long expiresAtEpochMs) {
+            this(isVip, expiresAtEpochMs, "酷狗会员");
+        }
+        private Membership(int isVip, Long expiresAtEpochMs, String name) {
+            this.name = name;
             if (isVip < -1 || isVip > 1)
                 throw new IllegalArgumentException("Unsupported membership state");
             this.isVip = isVip;
@@ -232,8 +237,14 @@ public final class KugouApi {
         Boolean top = explicitKugouFlag(rawUserVip);
         Boolean nested = conceptComplete && concept != null
             ? explicitKugouFlag(concept.opt("is_vip")) : null;
-        if (Boolean.TRUE.equals(top) || Boolean.TRUE.equals(nested))
-            return new Membership(1, expiresAt);
+        if (Boolean.TRUE.equals(top) || Boolean.TRUE.equals(nested)) {
+            boolean activeConcept = Boolean.TRUE.equals(nested);
+            JSONObject source = activeConcept ? concept : data;
+            String label = source.optString("vip_name", "");
+            if (!"畅听VIP".equals(label) && !"畅听 VIP".equals(label))
+                label = activeConcept ? "概念版 VIP" : "酷狗会员";
+            return new Membership(1, activeConcept ? expiresAt : parseKugouExpiry(data.opt("vip_end_time")), label);
+        }
         boolean topZero = rawUserVip != null && Boolean.FALSE.equals(top);
         boolean nestedZero = conceptComplete && concept != null && Boolean.FALSE.equals(nested);
         return topZero && nestedZero && expiresAt != null
@@ -371,6 +382,13 @@ public final class KugouApi {
         return "https://h5.kugou.com/apps/loginQRCode/html/index.html?qrcode=" + FormEncoding.encodeComponent(key);
     }
 
+    public static String scannerUrl(String key) {
+        if (!validKey(key)) throw new IllegalArgumentException("登录请求标识无效");
+        return QR_PREFIX + "qrcode=" + FormEncoding.encodeComponent(key);
+    }
+
+    private static final String QR_PREFIX = "https://h5.kugou.com/apps/loginQRCode/html/index.html?appid=3116&";
+
     public static String webSignature(Map<String, String> params) {
         // Upstream sorts complete key=value strings for web signatures.
         List<String> values = new ArrayList<>();
@@ -425,7 +443,7 @@ public final class KugouApi {
         params.put("appid", "1001");
         params.put("type", "1");
         params.put("plat", "4");
-        params.put("qrcode_txt", "https://h5.kugou.com/apps/loginQRCode/html/index.html?appid=3116&");
+        params.put("qrcode_txt", QR_PREFIX);
         params.put("srcappid", "2919");
         params.put("signature", webSignature(params));
         return new Request("https://login-user.kugou.com/v2/qrcode", params, null, headers(device, time));
@@ -690,7 +708,7 @@ public final class KugouApi {
             String body;
             String encoding = connection.getHeaderField("Content-Encoding");
             try (InputStream raw = connection.getInputStream();
-                 InputStream in = lyricsRequest && "gzip".equalsIgnoreCase(encoding)
+                 InputStream in = "gzip".equalsIgnoreCase(encoding)
                     ? new java.util.zip.GZIPInputStream(raw) : raw) {
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 byte[] chunk = new byte[4096];

@@ -92,6 +92,39 @@ class AccountReauthCompletionUiTest {
         return field.get(repository) as AccountCoordinator
     }
 
+    @Test fun twoKugouClientsOfferChoiceAndSettingsWithoutStartingLogin() {
+        val app = RuntimeEnvironment.getApplication()
+        val pm = shadowOf(app.packageManager)
+        listOf("com.kugou.android", "com.kugou.android.lite").forEach { target ->
+            pm.installPackage(android.content.pm.PackageInfo().apply {
+                packageName = target
+                applicationInfo = android.content.pm.ApplicationInfo().apply {
+                    packageName = target
+                    enabled = true
+                }
+            })
+        }
+        val repository = AccountRepository(app)
+        awaitDisconnected(repository, Platform.KUGOU)
+        val login = KugouLoginUi(repository, app) { error(it) }
+        compose.setContent { MusxiTheme { Box { login.Details(); login.Host() } } }
+        compose.runOnIdle { login.open() }
+        compose.onNodeWithText("选择酷狗授权方式").assertIsDisplayed()
+        compose.onNodeWithText("酷狗概念版").assertIsDisplayed()
+        compose.onNodeWithText("酷狗音乐").assertIsDisplayed()
+        compose.onNodeWithText("二维码登录").assertIsDisplayed()
+        compose.onNodeWithText("记住我的客户端选择").performClick()
+        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithText("授权客户端 · 自动选择").performClick()
+        compose.onNodeWithText("酷狗概念版").performClick()
+        compose.onNodeWithText("授权客户端 · 酷狗概念版").assertIsDisplayed()
+        assertEquals(tech.musxi.accounts.KugouChannel.CONCEPT, repository.kugouLogin.clients().automatic)
+        compose.onNodeWithText("授权客户端 · 酷狗概念版").performClick()
+        compose.onNodeWithText("自动选择").performClick()
+        assertEquals(null, repository.kugouLogin.clients().automatic)
+        assertEquals(AccountPhase.DISCONNECTED, repository.states.value.getValue(Platform.KUGOU).phase)
+    }
+
     @Test fun connectReturnsTrueOnceAndRejectsConcurrentAttemptForQqAndKugou() {
         val repository = AccountRepository(RuntimeEnvironment.getApplication())
         awaitDisconnected(repository, Platform.QQ, Platform.KUGOU)

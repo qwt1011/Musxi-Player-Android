@@ -42,6 +42,7 @@ class AccountPageActions(
     val onSignOut: (Platform) -> Unit = {},
     /** Netease only: the gallery-QR fallback when the web page cannot be used. Null hides it. */
     val onConnectNeteaseScanner: (() -> Unit)? = null,
+    val kugouDetails: (@Composable () -> Unit)? = null,
 )
 
 /**
@@ -106,6 +107,7 @@ fun AccountDetailPage(
                         },
                     )
                 }
+                if (platform == Platform.KUGOU) actions.kugouDetails?.invoke()
                 row.lastFailureNote?.let { note ->
                     Spacer(Modifier.height(Space.sibling))
                     Text(

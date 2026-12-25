@@ -9,6 +9,40 @@ import java.util.*;
 import static org.junit.Assert.*;
 
 public class KugouLibraryApiTest {
+    @Test public void malformedCollectedSourceDoesNotHideOtherRowsOrRouteToWrongList() throws Exception {
+        List<KugouApi.Request> calls=new ArrayList<>();
+        KugouLibraryApi library=new KugouLibraryApi(new KugouApi(new KugouApi.Device("b".repeat(32)), request -> {
+            calls.add(request);
+            return json("{status:1,data:{total:3,info:[{listid:1,is_edit:1,is_def:2},"+
+                "{listid:2,is_edit:0,list_create_gid:'invalid'},{listid:3,is_edit:0,list_create_gid:'456'}]}}");
+        }));
+        KugouApi.Session session=new KugouApi.Session("fixture-token","123","Fixture");
+        KugouLibraryApi.Page<KugouLibraryApi.Playlist> page=library.displayPlaylists(session,0,30);
+        assertEquals(3,page.items.size());
+        assertEquals(3,page.total);
+        assertTrue(page.items.get(0).favorite);
+        assertEquals("456",page.items.get(2).sourceGlobalId);
+        KugouLibraryApi.Playlist unavailable=page.items.get(1);
+        assertEquals(KugouLibraryApi.Playlist.Kind.COLLECTED,unavailable.kind);
+        assertFalse(unavailable.canDelete());
+        rejects("unavailable",()->library.tracks(session,unavailable,0,30));
+        rejects("unavailable",()->library.tracksNewestFirst(session,unavailable,0,30));
+        assertEquals(1,calls.size());
+        rejects("identity",()->library.playlists(session,0,30));
+    }
+
+    @Test public void directoryKeepsIdentityChecksAndDoesNotEchoArbitraryServiceResponses() throws Exception {
+        KugouApi.Session session=new KugouApi.Session("fixture-token","123","Fixture");
+        Queue<JSONObject> responses=new ArrayDeque<>(Arrays.asList(
+            json("{status:1,data:{info:[{listid:2},{listid:2}]}}"),
+            json("{status:0,error_code:1234}"),json("{status:0,error_code:'sensitive'}"),
+            json("{status:0,error_code:12345,ssaCode:1}")));
+        KugouLibraryApi library=new KugouLibraryApi(new KugouApi(new KugouApi.Device("b".repeat(32)),
+            request -> responses.remove()));
+        for(String category:Arrays.asList("identity","kg_playlist_1234","platform","risk"))
+            rejects(category,()->library.displayPlaylists(session,0,30));
+    }
+
     @Test public void favoritesUseOnlyDesignatedEditableListAndCurrentAccount() throws Exception {
         List<KugouApi.Request> calls=new ArrayList<>();
         KugouLibraryApi library=new KugouLibraryApi(new KugouApi(new KugouApi.Device("b".repeat(32)), r -> {
@@ -470,6 +504,40 @@ public class KugouLibraryApiTest {
         assertNull(legacy.sourceGlobalId);assertFalse(legacy.editable);assertTrue(legacy.readOnly);
         assertEquals(KugouLibraryApi.Playlist.Kind.OTHER,legacy.kind);
     }
+    @Test public void structuredCollectionIdsSurviveDirectoryAndDetailLookup() throws Exception {
+        List<KugouApi.Request> calls=new ArrayList<>();
+        KugouApi.Session session=new KugouApi.Session("fixture-token","123","Fixture");
+        KugouLibraryApi library=new KugouLibraryApi(new KugouApi(new KugouApi.Device("b".repeat(32)), request -> {
+            calls.add(request);
+            if(request.endpoint.endsWith("/get_all_list"))return json("{status:1,data:{total:2,info:["+
+                "{listid:12,is_edit:0,global_collection_id:'collection_3_123_12_0',list_create_gid:'collection_3_456_4_0'},"+
+                "{listid:13,is_edit:0,list_create_gid:'collection_1_789_964007_0'}]}}");
+            return json("{status:1,data:{total:1,info:[{audio_info:{hash:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',name:'Song'}}]}}");
+        }));
+        KugouLibraryApi.Playlist first=library.displayPlaylists(session,0,30).items.get(0);
+        assertEquals("12",first.id);
+        assertEquals(KugouLibraryApi.Playlist.Kind.COLLECTED,first.kind);
+        assertTrue(first.readOnly);
+        assertFalse(first.canDelete());
+        assertEquals("Song",library.tracksNewestFirst(session,first,0,30).items.get(0).name);
+        assertEquals("collection_3_456_4_0",calls.get(1).params.get("global_collection_id"));
+        KugouLibraryApi.Playlist second=library.playlists(session,0,100).items.get(1);
+        library.tracks(session,second,0,100);
+        assertEquals("collection_1_789_964007_0",calls.get(3).params.get("global_collection_id"));
+        assertEquals(4,calls.size());
+    }
+
+    @Test public void malformedCollectionIdsNeverReachTransport() throws Exception {
+        KugouLibraryApi library=new KugouLibraryApi(new KugouApi(new KugouApi.Device("b".repeat(32)), request -> {
+            throw new AssertionError("unexpected request");
+        }));
+        KugouApi.Session session=new KugouApi.Session("fixture-token","123","Fixture");
+        for(String gid:Arrays.asList("collection_3_456_4","collection_3_456_4_0&x=1","collection_3_456_4_0,123",
+                "collection_3_456_4_0_1","collection_3_"+ "1".repeat(21)+"_4_0","collection_3_abc_4_0"))
+            rejects("identity",()->library.tracks(session,"12",gid,0,30));
+        rejects("identity",()->library.tracks(session,"collection_3_456_4_0",0,30));
+    }
+
     @Test public void sourcePlaylistDetailUsesFixedEndpointAndKeepsPublishedOrder() throws Exception {
         List<KugouApi.Request> requests=new ArrayList<>();
         String lists="{status:1,data:{total:2,info:["+
@@ -511,6 +579,46 @@ public class KugouLibraryApiTest {
         assertEquals("https://gateway.kugou.com/v4/get_list_all_file",own.endpoint);
         assertEquals("10",new JSONObject(own.body).getString("listid"));
     }
+    @Test public void shieldedRowsConsumeSourcePositionsWithoutInventingSongs() throws Exception {
+        List<String> offsets=new ArrayList<>();
+        KugouLibraryApi library=new KugouLibraryApi(new KugouApi(new KugouApi.Device("b".repeat(32)),request->{
+            String begin=request.params.get("begin_idx");
+            offsets.add(begin);
+            StringJoiner rows=new StringJoiner(",");
+            for(int i=Integer.parseInt(begin);i<Math.min(Integer.parseInt(begin)+30,62);i++) {
+                rows.add(i==35 || i==61 ? "{fileid:42,shield:1}" :
+                    "{hash:'"+String.format("%032x",i+1)+"',name:'Song "+i+"'}");
+            }
+            return json("{status:1,data:{count:62,songs:["+rows+"]}}");
+        }));
+        KugouApi.Session session=new KugouApi.Session("fixture-token","123","Fixture");
+        int offset=0;
+        List<String> songs=new ArrayList<>();
+        do {
+            KugouLibraryApi.Page<KugouLibraryApi.Track> page=library.tracksNewestFirst(session,"12","collection_3_456_4_0",offset,30);
+            assertEquals(62,page.total);
+            assertEquals(offset==0 ? 0 : 1,page.unavailableCount);
+            for(KugouLibraryApi.Track track:page.items)songs.add(track.name);
+            offset=page.nextOffset;
+        } while(offset>=0 && offsets.size()<4);
+        assertEquals(Arrays.asList("0","30","60"),offsets);
+        assertEquals(-1,offset);
+        assertEquals(60,songs.size());
+        assertEquals("Song 36",songs.get(35));
+        assertEquals("Song 60",songs.get(59));
+    }
+
+    @Test public void onlyExplicitSourceShieldsCanBeSkipped() throws Exception {
+        JSONObject shield=json("{status:1,data:{count:2,songs:[{fileid:42,shield:1}]}}");
+        rejects("identity",()->KugouLibraryApi.parseTracks(shield,0,1));
+        rejects("identity",()->KugouLibraryApi.parseTracks(json("{status:1,data:{songs:[{fileid:42,shield:0}]}}"),0,1,true));
+        rejects("incomplete",()->KugouLibraryApi.parseTracks(shield,0,2,true));
+        KugouLibraryApi.Page<KugouLibraryApi.Track> page=KugouLibraryApi.parseTracks(shield,0,1,true);
+        assertTrue(page.items.isEmpty());
+        assertEquals(1,page.nextOffset);
+        assertEquals(1,page.unavailableCount);
+    }
+
     @Test public void sourcePlaylistShortPageIsIncomplete() throws Exception {
         KugouApi api=new KugouApi(new KugouApi.Device("b".repeat(32)),r->{
             try {

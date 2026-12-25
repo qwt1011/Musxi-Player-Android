@@ -343,6 +343,23 @@ class FileLibraryPageStoreTest {
         Page(List(count) { SongSummary(MediaKey(Platform.KUGOU, "a".repeat(32) + "_0_${it}"),
             "Song", listOf("Artist"), "Album", 1000) }, next, total), 5678L)
 
+    @Test fun kugouShieldedPositionsSurviveReopenAndCompleteSearch() {
+        val dir = directory()
+        val store = FileLibraryPageStore(dir, Platform.KUGOU)
+        val first = kugouTracks(29, 30, 32)
+        val last = kugouTracks(30, null, 32)
+        store.writeTracks(ownerA, kugouPlaylist, 0, first.copy(page = first.page.copy(unavailableCount = 1)))
+        store.writeTracks(ownerA, kugouPlaylist, 30, last.copy(page = last.page.copy(
+            items = last.page.items.takeLast(1), unavailableCount = 1)))
+        val pages = FileLibraryPageStore(dir, Platform.KUGOU).readTrackPages(ownerA, kugouPlaylist)
+        assertEquals(2, pages.sumOf { it.saved.page.unavailableCount })
+        val result = CachedPlaylistSearch.search(pages, "")
+        assertTrue(result.complete)
+        assertEquals(30, result.loadedCount)
+        assertEquals(32, result.total)
+        rejected { store.writeTracks(ownerA, kugouPlaylist, 0, first.copy(page = first.page.copy(unavailableCount = 2))) }
+    }
+
     @Test fun kugouRestoresShortUnknownTotalContinuationAndExplicitEmptyTerminalPage() {
         val dir = directory(); val store = FileLibraryPageStore(dir, Platform.KUGOU)
         store.writePlaylists(ownerA, 0, kugouLists())

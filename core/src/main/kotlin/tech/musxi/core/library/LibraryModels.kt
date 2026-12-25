@@ -14,4 +14,8 @@ data class PlaylistSummary(val key: MediaKey, val title: String, val coverUrl: S
 data class SongSummary(val key: MediaKey, val title: String, val artists: List<String>,
     val album: String, val durationMs: Long, val coverUrl: String? = null,
     val artistIds: List<String> = emptyList(), val albumId: String? = null)
-data class Page<T>(val items: List<T>, val nextOffset: Int?, val total: Int?)
+/** KuGou counts unavailable collection entries in the raw offset and total. */
+data class Page<T>(val items: List<T>, val nextOffset: Int?, val total: Int?, val unavailableCount: Int = 0) {
+    init { require(unavailableCount in 0..100) }
+    val consumed: Int get() = items.size + unavailableCount
+}

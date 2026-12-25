@@ -65,6 +65,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import tech.musxi.core.account.Platform
 import tech.musxi.core.library.PlaylistSummary
 import tech.musxi.core.library.SongSummary
 import tech.musxi.player.ui.components.Cover
@@ -255,7 +256,9 @@ fun TrackListContent(
                     item { ActionRow(state, onPlayAll) }
                     when {
                         state.items.isEmpty() && state.loading -> item { LoadingBlock() }
-                        state.items.isEmpty() && state.error != null -> item { FailureBlock(onRetry) }
+                        state.items.isEmpty() && state.error != null -> item {
+                            FailureBlock(playlist.key.platform, state.error, onRetry)
+                        }
                         else -> itemsIndexed(
                             state.items,
                             key = { _, song -> song.key.stableId },
@@ -663,18 +666,29 @@ private fun LoadingBlock() {
     }
 }
 
+internal fun trackReadHint(platform: Platform, error: String): String {
+    if (platform != Platform.KUGOU) return "刷新一下试试，或者稍后再来"
+    return when (error) {
+        "unavailable" -> "酷狗歌单来源不可用，请刷新曲库后重试"
+        "identity" -> "酷狗返回的歌曲或歌单编号异常"
+        "protocol" -> "无法识别酷狗返回的曲目数据"
+        "incomplete" -> "酷狗返回的曲目不完整，请重新读取"
+        else -> playlistReadHint(error, LibraryFilter.KUGOU)
+    }
+}
+
 /** The header still names the playlist; only the list area explains and offers the way out. */
 @Composable
-private fun FailureBlock(onRetry: () -> Unit) {
+private fun FailureBlock(platform: Platform, error: String, onRetry: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxWidth().padding(top = 40.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("网络异常，未能加载歌曲", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
+        Text(if (platform == Platform.KUGOU) "未能加载歌曲" else "网络异常，未能加载歌曲", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
         Spacer(Modifier.height(4.dp))
         Text(
-            "刷新一下试试，或者稍后再来",
+            trackReadHint(platform, error),
             style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
         )
         Spacer(Modifier.height(16.dp))
@@ -697,7 +711,9 @@ private fun Footer(state: TrackListUiState, onLoadMore: () -> Unit, onRetry: () 
     Box(Modifier.fillMaxWidth().heightIn(min = 56.dp), contentAlignment = Alignment.Center) {
         when {
             state.error != null && state.items.isNotEmpty() -> Text(
-                "第 ${state.items.size} 首之后读取失败 · 重试",
+                if (state.playlist?.key?.platform == Platform.KUGOU)
+                    "${trackReadHint(Platform.KUGOU, state.error)} · 重试"
+                else "第 ${state.items.size} 首之后读取失败 · 重试",
                 style = MaterialTheme.typography.labelMedium.tabular,
                 color = cs.onSurface,
                 modifier = Modifier.clip(MaterialTheme.shapes.small).clickable(onClick = onRetry)
@@ -711,7 +727,9 @@ private fun Footer(state: TrackListUiState, onLoadMore: () -> Unit, onRetry: () 
                 color = cs.onSurfaceVariant,
             )
             state.items.isNotEmpty() -> Text(
-                if (total != null) "共 $total 首" else "已载入 ${state.items.size} 首",
+                if (state.playlist?.key?.platform == Platform.KUGOU && total != null && total > state.items.size)
+                    "已载入 ${state.items.size} 首 · 歌单共 $total 首"
+                else if (total != null) "共 $total 首" else "已载入 ${state.items.size} 首",
                 style = MaterialTheme.typography.labelMedium.tabular,
                 color = cs.onSurfaceVariant,
             )

@@ -11,6 +11,21 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class KugouLibraryRepositoryTest {
+    @Test fun slowCoverCannotHoldTheDirectoryAndOtherCompletedCoversSurvive() {
+        val pool = Executors.newFixedThreadPool(2)
+        val release = CountDownLatch(1)
+        try {
+            val covers = KugouLibraryRepository.lookupFirstSixInOrder(listOf(1, 2, 3), pool, 500) { index ->
+                if (index == 1) release.await(5, TimeUnit.SECONDS)
+                index
+            }
+            assertEquals(listOf(null, 2, 3), covers)
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
     @Test
     fun `cover lookups are bounded ordered and reuse exactly three workers`() {
         val executor = Executors.newFixedThreadPool(3)

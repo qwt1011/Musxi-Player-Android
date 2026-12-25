@@ -29,7 +29,7 @@ object CachedPlaylistSearch {
             items = items,
             loadedCount = allItems.size,
             total = expectedTotal.takeIf { totalStable },
-            complete = totalStable && followsNextOffsetChain(ordered) && allItems.size == expectedTotal,
+            complete = totalStable && followsNextOffsetChain(ordered) && allItems.size + ordered.sumOf { it.saved.page.unavailableCount } == expectedTotal,
             loadedOffsets = loadedOffsets,
             oldestFetchedAtEpochMs = ordered.minOfOrNull { it.saved.fetchedAtEpochMs },
         )

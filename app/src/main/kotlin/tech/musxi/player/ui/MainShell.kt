@@ -738,7 +738,11 @@ internal fun MainShell(
         )
         if (neteaseWebSession == null) notice.show("网易云登录正在进行，请先完成或取消")
     }
+    val kugouLogin = remember(app, context, notice) {
+        tech.musxi.player.ui.account.KugouLoginUi(app.accounts, context) { notice.show(it) }
+    }
     fun connect(platform: Platform) {
+        if (platform == Platform.KUGOU) return kugouLogin.open()
         if (platform == Platform.NETEASE) {
             openNeteaseWeb(reauthenticate = false)
         } else {
@@ -821,6 +825,7 @@ internal fun MainShell(
     val accountPageActions = remember(app, notice, context, accountViewModel) {
         AccountPageActions(
             onConnect = ::connect,
+            kugouDetails = { kugouLogin.Details() },
             onCancel = { platform ->
                 if (platform == Platform.NETEASE) closeNeteaseWeb()
                 accountViewModel.cancel(platform)
@@ -828,7 +833,9 @@ internal fun MainShell(
             onRetry = accountViewModel::retry,
             onRelogin = { platform ->
                 if (platform == Platform.NETEASE) closeNeteaseWeb()
-                if (latestAccounts.value[platform]?.profile != null) {
+                if (platform == Platform.KUGOU) {
+                    kugouLogin.open()
+                } else if (latestAccounts.value[platform]?.profile != null) {
                     if (platform == Platform.NETEASE) {
                         openNeteaseWeb(reauthenticate = true)
                     } else {
@@ -985,6 +992,7 @@ internal fun MainShell(
                 playlistManagement.naming != null ||
                 playlistManagement.deleting != null
             val updatePromptBlocked = showUpdateSheet ||
+                kugouLogin.isShowing() ||
                 playerActive ||
                 dialogOpen ||
                 menuOverlay.open ||
@@ -1246,6 +1254,7 @@ internal fun MainShell(
                         onFindSources = ::findSources,
                         outputs = outputs,
                     )
+                    kugouLogin.Host()
                     val pairingHaptics = rememberHaptics()
                     PcPairingConfirmSheet(
                         request = pcPairingRequest,

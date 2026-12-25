@@ -20,6 +20,10 @@ internal class KugouAuthorizationReturn(private val app: MusxiApplication) {
     private val observe = object : Runnable {
         override fun run() {
             val state = app.accounts.states.value.getValue(Platform.KUGOU)
+            val prompt = app.accounts.kugouLogin.prompt.value
+            if (prompt?.token == generation && (prompt.message != null || prompt.qr != null)) {
+                close(); return
+            }
             // The repository's completion delivery is already queued on main after publishing CONNECTED.
             if (state.generation == generation && state.phase == AccountPhase.CONNECTED) {
                 main.postDelayed({ close() }, 1000); return

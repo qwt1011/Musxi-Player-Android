@@ -72,6 +72,11 @@ public final class KugouApiTest {
         KugouApi.Membership active = KugouApi.membershipFromResponse(new JSONObject(
             "{\"is_vip\":0,\"busi_vip\":[{\"busi_type\":\"concept\",\"is_vip\":1,\"vip_end_time\":1800000000}]}"));
         equal(1, active.isVip);
+        equal("概念版 VIP", active.name);
+        equal("畅听 VIP", KugouApi.membershipFromResponse(new JSONObject()
+            .put("is_vip", 1).put("vip_name", "畅听 VIP")).name);
+        equal("酷狗会员", KugouApi.membershipFromResponse(new JSONObject()
+            .put("is_vip", 1).put("vip_name", "unexpected")).name);
         equal(1799971200000L, active.expiresAtEpochMs);
         equal(1, KugouApi.membershipFromResponse(new JSONObject(
             "{\"is_vip\":1,\"busi_vip\":[]}")).isVip);

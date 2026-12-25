@@ -9,6 +9,7 @@ import tech.musxi.loginpoc.KugouApi
 import tech.musxi.loginpoc.KugouLibraryApi
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** Official account-bound requests. No session or raw platform response reaches a page. */
 class KugouLibraryRepository(private val accounts: AccountRepository) : LibraryPageFetch {
@@ -52,14 +53,16 @@ class KugouLibraryRepository(private val accounts: AccountRepository) : LibraryP
     }
     fun cancelQueueLoading() { queueRevision.incrementAndGet() }
     class LibraryFailure(category: String, val diagnostic: String? = null) : LibraryPageFailure(category)
-    private fun <T> safe(result: (Result<T>) -> Unit): (Result<T>) -> Unit = { response ->
+    private fun <T> safe(result: (Result<T>) -> Unit) = safe(result, directory = false)
+    private fun <T> safe(result: (Result<T>) -> Unit, directory: Boolean): (Result<T>) -> Unit = { response ->
         result(response.fold({ Result.success(it) }, {
             val code = (it as? LibraryPageFailure)?.category ?: (it as? KugouApi.ApiException)?.code
             val detail = (it as? KugouApi.ApiException)?.identityDiagnostic?.takeIf { fixed ->
                 fixed.matches(Regex("transport_(connect|read)_(ssl|dns|connect|eof|io)")) ||
                     fixed.matches(Regex("cdn:(ssl_peer|ssl|dns|timeout|io)(,(ssl_peer|ssl|dns|timeout|io)){0,4}"))
             }
-            Result.failure(LibraryFailure(if (code in setOf("expired", "network", "risk", "rate", "protocol", "identity", "limit", "cancelled",
+            val directoryError = directory && code != null && KUGOU_DIRECTORY_ERROR.matches(code)
+            Result.failure(LibraryFailure(if (directoryError || code in setOf("expired", "network", "risk", "rate", "protocol", "identity", "limit", "cancelled",
                     "incomplete", "permission", "membership", "copyright", "preview", "unavailable", "endpoint", "platform", "http", "timeout", "source_expired", "account_changed")) code!! else "unclassified", detail))
         }))
     }
@@ -67,7 +70,18 @@ class KugouLibraryRepository(private val accounts: AccountRepository) : LibraryP
         val generation = accounts.states.value.getValue(Platform.KUGOU).generation
         accounts.withKugouSession({ api, session ->
             val library = KugouLibraryApi(api)
-            val page = library.playlists(session, offset, 30)
+            val page = try {
+                library.displayPlaylists(session, offset, 30)
+            } catch (failure: KugouApi.ApiException) {
+                val detail = failure.identityDiagnostic.orEmpty()
+                when {
+                    failure.code == "http" && detail.matches(Regex("http_status_[45][0-9]{2}")) ->
+                        throw LibraryFailure("kg_http_" + detail.takeLast(3))
+                    failure.code == "network" && detail.endsWith("_dns") -> throw LibraryFailure("kg_dns")
+                    failure.code == "network" && detail.endsWith("_ssl") -> throw LibraryFailure("kg_ssl")
+                    else -> throw failure
+                }
+            }
             if (!accounts.isKugouGenerationConnected(generation)) throw LibraryFailure("account_changed")
             val items = synchronized(playlistPages) {
                 if (playlistGeneration != generation) {
@@ -98,7 +112,7 @@ class KugouLibraryRepository(private val accounts: AccountRepository) : LibraryP
                         KugouLibraryApi.Playlist.Kind.OTHER -> PlaylistKind.OTHER
                     })
             }, page.nextOffset.takeIf { it >= 0 }, page.total.takeIf { it >= 0 })
-        }, safe(result), RequestOperation.PLAYLISTS)
+        }, safe(result, directory = true), RequestOperation.PLAYLISTS)
     }
     private fun completePlaylistCovers(items: List<KugouLibraryApi.Playlist>, session: KugouApi.Session,
         library: KugouLibraryApi): Map<Int, String?> {
@@ -121,7 +135,7 @@ class KugouLibraryRepository(private val accounts: AccountRepository) : LibraryP
             // Editable cloud lists are newest first. Collected source lists retain their published order.
             val page = KugouLibraryApi(api).tracksNewestFirst(session, route, offset, 30)
             Page(remember(page.items.map(::summary), generation),
-                page.nextOffset.takeIf { it >= 0 }, page.total.takeIf { it >= 0 })
+                page.nextOffset.takeIf { it >= 0 }, page.total.takeIf { it >= 0 }, page.unavailableCount)
         }, safe(result), RequestOperation.TRACKS)
     }
     private fun playlistRoute(api: KugouApi, session: KugouApi.Session, id: String, generation: Long): KugouLibraryApi.Playlist {
@@ -135,7 +149,7 @@ class KugouLibraryRepository(private val accounts: AccountRepository) : LibraryP
         while (true) {
             if (!accounts.isKugouGenerationConnected(generation)) throw LibraryFailure("account_changed")
             if (SystemClock.elapsedRealtime() >= deadline) throw LibraryFailure("timeout")
-            val page = library.playlists(session, offset, 100)
+            val page = library.displayPlaylists(session, offset, 100)
             if (!accounts.isKugouGenerationConnected(generation)) throw LibraryFailure("account_changed")
             synchronized(playlistPages) {
                 if (playlistGeneration != generation) {
@@ -199,6 +213,7 @@ class KugouLibraryRepository(private val accounts: AccountRepository) : LibraryP
             val songs = mutableListOf<SongSummary>()
             var offset = 0
             var expectedTotal: Int? = null
+            var consumed = 0
             while (true) {
                 if (queueRevision.get() != revision || !accounts.isKugouGenerationConnected(generation)) throw LibraryFailure("account_changed")
                 if (SystemClock.elapsedRealtime() >= deadline) throw LibraryFailure("timeout")
@@ -210,12 +225,13 @@ class KugouLibraryRepository(private val accounts: AccountRepository) : LibraryP
                     if (page.total > 20_000) throw LibraryFailure("limit")
                 }
                 songs += page.items.map(::summary)
-                if (songs.size > 20_000) throw LibraryFailure("limit")
+                consumed += page.items.size + page.unavailableCount
+                if (consumed > 20_000) throw LibraryFailure("limit")
                 if (page.nextOffset < 0) break
-                if (page.items.isEmpty() || page.nextOffset != offset + 100) throw LibraryFailure("incomplete")
+                if ((page.items.isEmpty() && page.unavailableCount == 0) || page.nextOffset != offset + 100) throw LibraryFailure("incomplete")
                 offset = page.nextOffset
             }
-            if (expectedTotal != null && songs.size != expectedTotal) throw LibraryFailure("incomplete")
+            if (expectedTotal != null && consumed != expectedTotal) throw LibraryFailure("incomplete")
             if (SystemClock.elapsedRealtime() >= deadline) throw LibraryFailure("timeout")
             if (queueRevision.get() != revision) throw LibraryFailure("account_changed")
             val route = playlistRoute(api, session, playlist.id, generation)
@@ -264,7 +280,7 @@ class KugouLibraryRepository(private val accounts: AccountRepository) : LibraryP
                     val page = KugouLibraryApi(api).tracksNewestFirst(session, route, request.offset, request.limit)
                     if (queueRevision.get() != revision || !accounts.isKugouGenerationConnected(generation))
                         throw LibraryFailure("cancelled")
-                    val songs = remember(cursor.accept(Page(page.items.map(::summary), page.nextOffset.takeIf { it >= 0 }, page.total.takeIf { it >= 0 })), generation)
+                    val songs = remember(cursor.accept(Page(page.items.map(::summary), page.nextOffset.takeIf { it >= 0 }, page.total.takeIf { it >= 0 }, page.unavailableCount)), generation)
                     if (SystemClock.elapsedRealtime() >= deadline) throw LibraryFailure("timeout")
                     if (queueRevision.get() != revision) throw LibraryFailure("cancelled")
                     songs
@@ -319,25 +335,27 @@ class KugouLibraryRepository(private val accounts: AccountRepository) : LibraryP
     }
 
     companion object {
-        /** At most six tasks through a reusable bounded worker count; output keeps input order. */
+        /** One time budget for the whole batch. Late artwork must not block the directory. */
         fun <T, R> lookupFirstSixInOrder(items: List<T>, executor: ExecutorService,
-            lookup: (T) -> R?): List<R?> {
-            val futures = items.take(6).map { item ->
-                executor.submit<R?> {
-                    try {
-                        lookup(item)
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
+            budgetMs: Long = 1500L, lookup: (T) -> R?): List<R?> {
+            val batch = items.take(6)
+            if (batch.isEmpty()) return emptyList()
+            val calls = batch.map { item -> java.util.concurrent.Callable { lookup(item) } }
+            val futures = try {
+                executor.invokeAll(calls, budgetMs, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return List(batch.size) { null }
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                return List(batch.size) { null }
             }
             return futures.map { future ->
-                try {
+                if (future.isCancelled) null else try {
                     future.get()
+                } catch (_: java.util.concurrent.ExecutionException) {
+                    null
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
-                    null
-                } catch (_: Exception) {
                     null
                 }
             }

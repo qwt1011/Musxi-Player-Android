@@ -237,7 +237,7 @@ fun LibraryContent(
             // A failed refresh with nothing cached says it once, inside the empty state.
             if (!showLocal && state.error != null && state.items.isNotEmpty() && !isAccountError(state.error)) {
                 Text(
-                    "刷新失败：${state.error}",
+                    "刷新失败：${playlistReadHint(state.error, state.filter)}",
                     style = MaterialTheme.typography.bodySmall, color = cs.error,
                     modifier = pageInset,
                 )
@@ -263,7 +263,7 @@ fun LibraryContent(
         ) {
             if (state.items.isEmpty() && !state.loading) {
                 LibraryEmpty(
-                    failed = state.error != null && !isAccountError(state.error),
+                    failure = state.error?.takeUnless(::isAccountError)?.let { playlistReadHint(it, state.filter) },
                     connected = state.accountVerified,
                     platformName = state.filter.platform?.displayName ?: "平台",
                     onOpenAccount = onOpenAccount,
@@ -381,7 +381,7 @@ fun LibraryContent(
  */
 @Composable
 private fun LibraryEmpty(
-    failed: Boolean,
+    failure: String?,
     connected: Boolean,
     platformName: String,
     onOpenAccount: () -> Unit,
@@ -394,14 +394,14 @@ private fun LibraryEmpty(
     val cs = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         header()
-        LibraryEmptyBody(failed, connected, platformName, onOpenAccount, onRefresh, bottomInset,
+        LibraryEmptyBody(failure, connected, platformName, onOpenAccount, onRefresh, bottomInset,
             canCreatePlaylist, onCreatePlaylist)
     }
 }
 
 @Composable
 private fun LibraryEmptyBody(
-    failed: Boolean,
+    failure: String?,
     connected: Boolean,
     platformName: String,
     onOpenAccount: () -> Unit,
@@ -411,6 +411,7 @@ private fun LibraryEmptyBody(
     onCreatePlaylist: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val failed = failure != null
     Column(Modifier.fillMaxWidth().padding(horizontal = Space.page)) {
         if (!failed && !connected) {
             Spacer(Modifier.height(8.dp))
@@ -423,17 +424,14 @@ private fun LibraryEmptyBody(
         Spacer(Modifier.height(16.dp))
         Text(
             when {
-                failed -> "网络异常，未能加载歌单"
+                failed -> "未能加载歌单"
                 else -> "该平台暂无歌单"
             },
             style = MaterialTheme.typography.titleSmall, color = cs.onSurface,
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            when {
-                failed -> "刷新一下试试，或者稍后再来"
-                else -> "在平台上新建歌单后，也会出现在这里"
-            },
+            failure ?: "在平台上新建歌单后，也会出现在这里",
             style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
         )
         // A button only when there is something to do. Zero playlists on a connected account is not
@@ -607,6 +605,31 @@ private fun HomeModule(title: String, padded: Boolean = true, content: @Composab
 
 /** The library's fourth segment, next to the three platforms. */
 internal const val LOCAL_SEGMENT = "本地音频"
+
+internal fun playlistReadHint(error: String, filter: LibraryFilter): String {
+    if (filter == LibraryFilter.KUGOU && tech.musxi.core.library.KUGOU_DIRECTORY_ERROR.matches(error)) {
+        return when {
+            error == "kg_dns" -> "无法解析酷狗服务器地址，请切换网络后重试"
+            error == "kg_ssl" -> "无法建立酷狗安全连接，请检查系统时间与网络"
+            error.startsWith("kg_http_") -> "酷狗服务请求失败（HTTP ${error.substringAfterLast('_')}）"
+            else -> "酷狗未接受歌单请求（错误码 ${error.substringAfterLast('_')}）"
+        }
+    }
+    return when (error) {
+        "timeout" -> "请求超时，请切换网络后重试"
+        "network" -> "无法连接音乐服务，请检查网络后重试"
+        "risk" -> "请先在官方客户端完成安全验证，再重新读取"
+        "rate" -> "请求过于频繁，请稍后再试"
+        "identity" -> "歌单编号缺失、重复或格式异常"
+        "protocol" -> "平台返回的歌单格式无法识别"
+        "incomplete" -> "歌单数据不完整，请重新读取"
+        "limit" -> "歌单数据超过读取上限"
+        "expired", "permission" -> "请到「我的」检查登录状态与账号权限"
+        "platform" -> "平台未接受歌单请求，请稍后重试"
+        "http" -> "音乐服务暂时不可用，请稍后重试"
+        else -> "读取未完成，请重新读取或稍后再试"
+    }
+}
 
 internal fun statusLine(state: PlaylistUiState, nowEpochMs: Long): String {
     // A failed read means the count is unknown, so it must not claim "0 playlists".

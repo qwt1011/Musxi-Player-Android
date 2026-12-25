@@ -45,10 +45,13 @@ public final class KugouLibraryApi {
     public static final class Page<T> {
         public final List<T> items; public final int nextOffset, total;
         private final Long accountVersion;
+        /** Positions occupied by explicitly shielded rows in a public collection. */
+        public final int unavailableCount;
         Page(List<T> items, int nextOffset, int total) {
-            this(items,nextOffset,total,null);
+            this(items,nextOffset,total,null,0);
         }
-        private Page(List<T> items, int nextOffset, int total, Long accountVersion) {
+        private Page(List<T> items, int nextOffset, int total, Long accountVersion, int unavailableCount) {
+            this.unavailableCount=unavailableCount;
             this.items = Collections.unmodifiableList(new ArrayList<>(items)); this.nextOffset = nextOffset; this.total = total;
             this.accountVersion=accountVersion;
         }
@@ -61,23 +64,26 @@ public final class KugouLibraryApi {
         public final Kind kind;
         private final EditMetadata editMetadata;
         private final boolean ordinaryOwned;
+        private final boolean sourceUnavailable;
         Playlist(String id, String name, String coverUrl, int count) { this(id,name,coverUrl,count,false); }
         Playlist(String id, String name, String coverUrl, int count, boolean favorite) {
             this(id,name,coverUrl,count,favorite,true,null);
         }
         Playlist(String id, String name, String coverUrl, int count, boolean favorite, boolean editable,
             String sourceGlobalId) {
-            this(id,name,coverUrl,count,favorite,editable,sourceGlobalId,null,false,false);
+            this(id,name,coverUrl,count,favorite,editable,sourceGlobalId,null,false,false,false);
         }
         private Playlist(String id, String name, String coverUrl, int count, boolean favorite, boolean editable,
-            String sourceGlobalId, EditMetadata editMetadata, boolean systemDefault, boolean ordinaryOwned) {
+            String sourceGlobalId, EditMetadata editMetadata, boolean systemDefault, boolean ordinaryOwned,
+            boolean sourceUnavailable) {
+            this.sourceUnavailable=sourceUnavailable;
             this.editMetadata=editMetadata;
             this.ordinaryOwned=ordinaryOwned;
             this.systemDefault=systemDefault;
             this.id=id; this.name=name; this.coverUrl=coverUrl; trackCount=count; this.favorite=favorite;
             this.sourceGlobalId=sourceGlobalId; this.editable=editable; this.readOnly=!editable;
             this.kind=favorite ? Kind.LIKED : editable ? Kind.CREATED :
-                sourceGlobalId != null ? Kind.COLLECTED : Kind.OTHER;
+                sourceGlobalId != null || sourceUnavailable ? Kind.COLLECTED : Kind.OTHER;
         }
         /**
          * Whether this row carries everything an ordinary-list rename needs: the list is the
@@ -295,10 +301,24 @@ public final class KugouLibraryApi {
     }
     private Page<Playlist> playlists(KugouApi.Session session,int offset,int limit,boolean strict,
         Long shortPageVersion) throws IOException {
+        return readPlaylistPage(session,offset,limit,strict,shortPageVersion,false);
+    }
+    /** Only directory browsing can retain a collected row with an unusable source.
+     * Favorite synchronization, ownership checks and writes keep their strict parser. */
+    public Page<Playlist> displayPlaylists(KugouApi.Session session,int offset,int limit) throws IOException {
+        return readPlaylistPage(session,offset,limit,false,null,true);
+    }
+    private Page<Playlist> readPlaylistPage(KugouApi.Session session,int offset,int limit,boolean strict,
+        Long shortPageVersion,boolean display) throws IOException {
         bounds(offset,limit);
         String body = "{\"userid\":"+JSONObject.quote(session.userId)+",\"token\":"+JSONObject.quote(session.token)+
             ",\"total_ver\":979,\"type\":2,\"page\":"+(offset/limit+1)+",\"pagesize\":"+limit+"}";
         JSONObject root=api.libraryCall("/v7/get_all_list",session,map("plat","1"),body,false);
+        if(display && root!=null && !present(root,"ssaCode") && !present(root,"ssa_code")) {
+            // Only bounded, numeric service error codes can reach the directory error label.
+            String code=text(root.opt("error_code"));
+            if(code.matches("[1-9][0-9]{0,5}")) throw error("kg_playlist_"+code);
+        }
         if(strict) {
             JSONObject data=success(root);
             // The live API also ends an unknown-total account list with info:null. Accept
@@ -310,7 +330,7 @@ public final class KugouLibraryApi {
             if(!(data.opt("info") instanceof JSONArray) && !(data.opt("lists") instanceof JSONArray) &&
                 !(offset==0 && total(data)==0) && !confirmedNullEnd)throw error("incomplete");
         }
-        return parsePlaylists(root,offset,limit,session.userId);
+        return parsePlaylists(root,offset,limit,session.userId,display);
     }
     public Page<Track> tracks(KugouApi.Session session,String playlistId,int offset,int limit) throws IOException {
         return tracks(session,playlistId,null,offset,limit);
@@ -318,17 +338,18 @@ public final class KugouLibraryApi {
     /** Only a Playlist parsed from the account list can pair a source GID with its detail list ID. */
     public Page<Track> tracks(KugouApi.Session session,Playlist playlist,int offset,int limit) throws IOException {
         if(playlist==null)throw error("identity");
+        if(playlist.sourceUnavailable)throw error("unavailable");
         return tracks(session,playlist.id,playlist.sourceGlobalId,offset,limit);
     }
     /** Uses the original collection endpoint only for a source GID learned from the current account list. */
     public Page<Track> tracks(KugouApi.Session session,String playlistId,String sourceGlobalId,int offset,int limit) throws IOException {
         bounds(offset,limit); numeric(playlistId,false);
         if(sourceGlobalId!=null) {
-            identifier(sourceGlobalId);
+            collectionId(sourceGlobalId);
             Map<String,String> params=map("global_collection_id",sourceGlobalId,"begin_idx",String.valueOf(offset),
                 "pagesize",String.valueOf(limit),"plat","1","type","1","mode","1","personal_switch","1",
                 "area_code","1","extend_fields","abtags,hot_cmt,popularization");
-            return parseTracks(api.libraryCall("/pubsongs/v2/get_other_list_file_nofilt",session,params,null,false),offset,limit);
+            return parseTracks(api.libraryCall("/pubsongs/v2/get_other_list_file_nofilt",session,params,null,false),offset,limit,true);
         }
         String body="{\"listid\":"+JSONObject.quote(playlistId)+",\"userid\":"+JSONObject.quote(session.userId)+
             ",\"area_code\":1,\"show_relate_goods\":0,\"pagesize\":"+limit+",\"allplatform\":1,\"show_cover\":1,\"type\":0,\"token\":"+
@@ -349,6 +370,7 @@ public final class KugouLibraryApi {
     }
     public Page<Track> tracksNewestFirst(KugouApi.Session session,Playlist playlist,int offset,int limit) throws IOException {
         if(playlist==null)throw error("identity");
+        if(playlist.sourceUnavailable)throw error("unavailable");
         return tracksNewestFirst(session,playlist.id,playlist.sourceGlobalId,offset,limit);
     }
     /** Source playlists retain their published order; only editable cloud lists use newest-first windows. */
@@ -1128,9 +1150,9 @@ public final class KugouLibraryApi {
             : selectAudio(audio,audioProbe);
     }
     static Page<Playlist> parsePlaylists(JSONObject root,int offset,int limit) throws IOException {
-        return parsePlaylists(root,offset,limit,null);
+        return parsePlaylists(root,offset,limit,null,false);
     }
-    private static Page<Playlist> parsePlaylists(JSONObject root,int offset,int limit,String accountOwner) throws IOException {
+    private static Page<Playlist> parsePlaylists(JSONObject root,int offset,int limit,String accountOwner,boolean display) throws IOException {
         JSONObject data=success(root);
         // A null page with no explicit zero count is not proof of an empty account library.
         if(offset==0 && !(data.opt("info") instanceof JSONArray) &&
@@ -1149,12 +1171,20 @@ public final class KugouLibraryApi {
             boolean favorite=editable && "2".equals(text(row.opt("is_def")));
             // Own/default lists can carry a zero or empty source sentinel. Only collected
             // lists need a source route; never reject unrelated lists for that sentinel.
-            String sourceGlobalId=!editable && !"2".equals(text(row.opt("is_def"))) && present(row,"list_create_gid")
-                ? identifier(row.opt("list_create_gid")) : null;
+            String sourceGlobalId=null;
+            boolean sourceUnavailable=false;
+            if(!editable && !"2".equals(text(row.opt("is_def"))) && present(row,"list_create_gid")) {
+                try { sourceGlobalId=collectionId(row.opt("list_create_gid")); }
+                catch(KugouApi.ApiException invalid) {
+                    if(!display || !"identity".equals(invalid.code)) throw invalid;
+                    // Never substitute the account-local ID for a malformed collection route.
+                    sourceUnavailable=true;
+                }
+            }
             out.add(new Playlist(id,clean(row.opt("name"),"未命名歌单"),cover(row),tracks,favorite,editable,sourceGlobalId,editMetadata(data,row),
-                "1".equals(text(row.opt("is_def"))),editable && ordinaryAccountList(row,accountOwner)));
+                "1".equals(text(row.opt("is_def"))),editable && ordinaryAccountList(row,accountOwner),sourceUnavailable));
         }
-        int total=total(data); return new Page<>(out,next(offset,rows.length(),total,limit),total,accountVersion(data));
+        int total=total(data); return new Page<>(out,next(offset,rows.length(),total,limit),total,accountVersion(data),0);
     }
     private static boolean ordinaryAccountList(JSONObject row,String accountOwner) {
         if(row.has("is_def"))return "0".equals(text(row.opt("is_def")));
@@ -1170,11 +1200,17 @@ public final class KugouLibraryApi {
         catch(IOException invalid) { return null; }
     }
     static Page<Track> parseTracks(JSONObject root,int offset,int limit) throws IOException {
+        return parseTracks(root,offset,limit,false);
+    }
+    static Page<Track> parseTracks(JSONObject root,int offset,int limit,boolean collected) throws IOException {
         JSONObject data=success(root); JSONArray rows=rows(data,"info","songs","lists");
         if(rows.length()>limit)throw error("limit");
         List<Track> out=new ArrayList<>();
         for(int i=0;i<rows.length();i++) {
             JSONObject row=rows.optJSONObject(i); if(row==null)throw error("protocol");
+            // The service counts shielded placeholders in begin_idx and count.
+            // Do not create a playable identity or skip ordinary malformed rows.
+            if(collected && "1".equals(text(row.opt("shield"))))continue;
             JSONObject audio=row.optJSONObject("audio_info"); if(audio==null)audio=row;
             Object rawHash=first(audio,"hash","FileHash"); if(rawHash==null)rawHash=first(row,"hash","FileHash");
             String hash=text(rawHash).toLowerCase(Locale.ROOT);
@@ -1201,7 +1237,7 @@ public final class KugouLibraryApi {
             track.fileId=fileId==null?null:numeric(fileId,true);
             out.add(track);
         }
-        int total=total(data); return new Page<>(out,next(offset,rows.length(),total,limit),total);
+        int total=total(data); return new Page<>(out,next(offset,rows.length(),total,limit),total,null,rows.length()-out.size());
     }
     static Audio parseAudio(JSONObject root,String hash,long now) throws IOException {
         return parseAudio(root,hash,now,"kugou:128");
@@ -1462,9 +1498,12 @@ public final class KugouLibraryApi {
         String s=text(value); if(!s.matches(zero?"(?:0|[1-9][0-9]{0,15})":"[1-9][0-9]{0,15}"))throw error("identity");
         if(new java.math.BigInteger(s).compareTo(java.math.BigInteger.valueOf(9_007_199_254_740_991L))>0)throw error("identity");return s;
     }
-    private static String identifier(Object value) throws IOException {
+    private static String collectionId(Object value) throws IOException {
         String s=text(value);
-        if(!s.matches("[1-9][0-9]{0,31}"))throw error("identity");
+        // Public playlists also use collection_<type>_<owner>_<list>_<suffix>.
+        // Keep this opaque and separate from numeric, account-local list IDs.
+        if(!s.matches("[1-9][0-9]{0,31}") && !s.matches("collection_[0-9]{1,20}(_[0-9]{1,20}){3}"))
+            throw error("identity");
         return s;
     }
     private static long nonnegative(Object value,long max) throws IOException {

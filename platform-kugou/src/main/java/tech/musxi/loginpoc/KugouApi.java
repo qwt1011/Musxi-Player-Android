@@ -690,7 +690,7 @@ public final class KugouApi {
             String body;
             String encoding = connection.getHeaderField("Content-Encoding");
             try (InputStream raw = connection.getInputStream();
-                 InputStream in = lyricsRequest && "gzip".equalsIgnoreCase(encoding)
+                 InputStream in = "gzip".equalsIgnoreCase(encoding)
                     ? new java.util.zip.GZIPInputStream(raw) : raw) {
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 byte[] chunk = new byte[4096];

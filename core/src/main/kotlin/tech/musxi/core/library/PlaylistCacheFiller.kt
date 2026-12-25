@@ -83,9 +83,9 @@ internal class PlaylistCacheFiller(
         while (true) {
             val page = byOffset[offset]?.saved?.page ?: return Coverage(search, offset, count)
             if (!seen.add(offset) || page.total != firstTotal) throw LibraryPageFailure("incomplete")
-            count += page.items.size
+            count += page.consumed
             val next = page.nextOffset ?: return Coverage(search, null, count)
-            if (page.items.isEmpty() || next <= offset || next > 20_000) throw LibraryPageFailure("incomplete")
+            if (page.consumed == 0 || next <= offset || next > 20_000) throw LibraryPageFailure("incomplete")
             offset = next
         }
     }
@@ -138,15 +138,16 @@ internal class PlaylistCacheFiller(
             if (!current(token, expected)) { deliver { active(token, expected) }; return@io }
             val saved = runCatching {
                 val next = page.nextOffset
-                if (page.items.size > (if (platform == Platform.NETEASE) 50 else 30) ||
+                if ((platform != Platform.KUGOU && page.unavailableCount != 0) ||
+                    page.consumed > (if (platform == Platform.NETEASE) 50 else 30) ||
                     page.items.any { it.key.platform != platform } ||
                     (page.total != null && page.total !in 0..20_000) ||
                     (previous.search.total != null && previous.search.total != page.total) ||
-                    (next != null && (page.items.isEmpty() || next != offset + page.items.size || next > 20_000 ||
+                    (next != null && (page.consumed == 0 || next != offset + page.consumed || next > 20_000 ||
                         (page.total != null && next >= page.total))) ||
-                    (page.total != null && (offset + page.items.size > page.total ||
-                        (next == null && offset + page.items.size != page.total)))) throw LibraryPageFailure("incomplete")
-                if (previous.count + page.items.size > state.value.limit) throw LibraryPageFailure("fill_limit")
+                    (page.total != null && (offset + page.consumed > page.total ||
+                        (next == null && offset + page.consumed != page.total)))) throw LibraryPageFailure("incomplete")
+                if (previous.count + page.consumed > state.value.limit) throw LibraryPageFailure("fill_limit")
                 var after: Coverage? = null
                 cacheAccess(expected) { store ->
                     // A manual refresh, cache eviction or another writer cannot splice old pages into a new head.
@@ -168,7 +169,7 @@ internal class PlaylistCacheFiller(
                 saved.fold({ after ->
                     updateProgress(after)
                     mutable.value = mutable.value.copy(pagesRevision = mutable.value.pagesRevision + 1)
-                    if (after.count < previous.count + page.items.size) fail(token, expected, "cache_limit")
+                    if (after.count < previous.count + page.consumed) fail(token, expected, "cache_limit")
                     else inspect(token, expected, playlist)
                 }, { error -> fail(token, expected, safeError(error, "storage")) })
             }

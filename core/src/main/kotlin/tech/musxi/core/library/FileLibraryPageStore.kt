@@ -134,6 +134,7 @@ class FileLibraryPageStore(
                 val time = data.readLong()
                 val next = data.readInt().let { if (it == -1) null else it }
                 val total = data.readInt().let { if (it == -1) null else it }
+                val unavailable = if (version >= 5) data.readUnsignedByte() else 0
                 val size = data.readInt(); if (size !in 0..if (playlist == null) 30 else pageLimit) throw Invalid()
                 val items: List<*> = if (playlist == null) List(size) {
                     val id = data.readUTF(); val title = data.readUTF(); val count = data.readInt()
@@ -157,7 +158,7 @@ class FileLibraryPageStore(
                     val albumId = if (version >= 4) data.readUTF().ifEmpty { null }?.also(::navigationId) else null
                     SongSummary(MediaKey(platform, id), title, names, album, duration, cover, artistIds, albumId)
                 }
-                val page = SavedLibraryPage(Page(Collections.unmodifiableList(items), next, total), time)
+                val page = SavedLibraryPage(Page(Collections.unmodifiableList(items), next, total, unavailable), time)
                 validatePage(playlist, offset, page)
                 if (pages.put(offset, page) != null) throw Invalid()
             }
@@ -179,12 +180,15 @@ class FileLibraryPageStore(
                 output.write(b, off, len)
             }
         }
+        // Keep writing v4 for ordinary pages, including every other platform.
+        val version = if (value.pages.values.any { it.page.unavailableCount != 0 }) VERSION else 4
         DataOutputStream(limited).use { data ->
             data.writeUTF(value.owner); data.writeUTF(value.playlist?.id ?: ""); data.writeInt(value.pages.size)
             value.pages.forEach { (offset, saved) ->
                 validatePage(value.playlist, offset, saved)
                 data.writeInt(offset); data.writeLong(saved.fetchedAtEpochMs)
-                data.writeInt(saved.page.nextOffset ?: -1); data.writeInt(saved.page.total ?: -1); data.writeInt(saved.page.items.size)
+                data.writeInt(saved.page.nextOffset ?: -1); data.writeInt(saved.page.total ?: -1); if (version >= 5) data.writeByte(saved.page.unavailableCount)
+                data.writeInt(saved.page.items.size)
                 saved.page.items.forEach { item -> when (item) {
                     is PlaylistSummary -> {
                         data.writeUTF(item.key.id); data.writeUTF(item.title); data.writeInt(item.trackCount)
@@ -205,7 +209,7 @@ class FileLibraryPageStore(
         val payload = output.toByteArray()
         val envelope = ByteArrayOutputStream(payload.size + 20)
         DataOutputStream(envelope).use {
-            it.writeInt(magic); it.writeInt(VERSION); it.writeInt(payload.size)
+            it.writeInt(magic); it.writeInt(version); it.writeInt(payload.size)
             it.writeLong(CRC32().apply { update(payload) }.value); it.write(payload)
         }
         return envelope.toByteArray()
@@ -213,18 +217,19 @@ class FileLibraryPageStore(
 
     private fun validatePage(playlist: MediaKey?, offset: Int, value: SavedLibraryPage<*>) {
         val page = value.page
-        if (value.fetchedAtEpochMs < 0 || page.items.size > if (playlist == null) 30 else pageLimit) throw Invalid()
+        if (page.unavailableCount != 0 && (platform != Platform.KUGOU || playlist == null)) throw Invalid()
+        if (value.fetchedAtEpochMs < 0 || page.consumed > if (playlist == null) 30 else pageLimit) throw Invalid()
         if (platform == Platform.KUGOU) {
             if (offset % 30 != 0) throw Invalid()
-            if (page.total != null && (page.total !in 0..20_000 || offset + page.items.size > page.total)) throw Invalid()
+            if (page.total != null && (page.total !in 0..20_000 || offset + page.consumed > page.total)) throw Invalid()
             val expectedNext = when {
-                page.items.isEmpty() -> {
+                page.consumed == 0 -> {
                     if (page.total != null && page.total > offset) throw Invalid()
                     null
                 }
-                page.total != null && offset + page.items.size == page.total -> null
+                page.total != null && offset + page.consumed == page.total -> null
                 else -> {
-                    if (page.total != null && page.items.size < 30) throw Invalid()
+                    if (page.total != null && page.consumed < 30) throw Invalid()
                     offset + 30
                 }
             }
@@ -237,7 +242,7 @@ class FileLibraryPageStore(
                 page.nextOffset != if (end < total) end else null) throw Invalid()
         } else if (page.nextOffset != null && (page.items.isEmpty() || page.nextOffset != offset + page.items.size || page.nextOffset !in 1..20_000)) throw Invalid()
         if (page.total != null && (page.total !in 0..20_000 || (page.items.isNotEmpty() && offset + page.items.size > page.total))) throw Invalid()
-        if (page.total != null && page.nextOffset == null && offset < page.total && offset + page.items.size != page.total) throw Invalid()
+        if (page.total != null && page.nextOffset == null && offset < page.total && offset + page.consumed != page.total) throw Invalid()
         page.items.forEach { item -> when {
             playlist == null && item is PlaylistSummary -> {
                 key(item.key, song = false); text(item.title, 2048)
@@ -312,7 +317,7 @@ class FileLibraryPageStore(
         private const val MAGIC = 0x4d585043
         private const val KUGOU_MAGIC = 0x4d584b43
         private const val QQ_MAGIC = 0x4d585143
-        private const val VERSION = 4
+        private const val VERSION = 5
         private const val MAX_FILE_BYTES = 2 * 1024 * 1024
         private const val MAX_TOTAL_BYTES = 16L * 1024 * 1024
         private const val MAX_COLLECTIONS = 128

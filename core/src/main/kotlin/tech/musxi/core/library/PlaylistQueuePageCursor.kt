@@ -7,6 +7,7 @@ class PlaylistQueuePageCursor(knownPrefix: List<SongSummary>, private val pageSi
     private val known = knownPrefix.map { it.key }
     private val platform = known.firstOrNull()?.platform
     private var offset = 0
+    private var visibleOffset = 0
     private var total: Int? = null
     var finished = false
         private set
@@ -22,16 +23,19 @@ class PlaylistQueuePageCursor(knownPrefix: List<SongSummary>, private val pageSi
     fun accept(page: Page<SongSummary>): List<SongSummary> {
         if (finished) throw LibraryPageFailure("incomplete")
         val count = page.total ?: throw LibraryPageFailure("incomplete")
-        val end = offset + page.items.size
+        val end = offset + page.consumed
         if (count !in known.size..20_000 || (total != null && count != total) ||
-            page.items.size > pageSize || end > count ||
+            page.consumed > pageSize || end > count ||
             page.items.any { platform != null && it.key.platform != platform } ||
-            (page.nextOffset != null && (page.items.size != pageSize || page.nextOffset != end || end >= count)) ||
+            (page.nextOffset != null && (page.consumed != pageSize || page.nextOffset != end || end >= count)) ||
             (page.nextOffset == null && end != count)) throw LibraryPageFailure("incomplete")
-        val overlap = (known.size - offset).coerceIn(0, page.items.size)
-        if ((0 until overlap).any { known[offset + it] != page.items[it].key })
+        val overlap = (known.size - visibleOffset).coerceIn(0, page.items.size)
+        if ((0 until overlap).any { known[visibleOffset + it] != page.items[it].key })
+            throw LibraryPageFailure("incomplete")
+        if (page.nextOffset == null && visibleOffset + page.items.size < known.size)
             throw LibraryPageFailure("incomplete")
         val added = page.items.drop(overlap)
+        visibleOffset += page.items.size
         total = count
         offset = end
         finished = page.nextOffset == null

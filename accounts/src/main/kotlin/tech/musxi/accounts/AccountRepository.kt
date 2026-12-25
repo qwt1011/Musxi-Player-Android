@@ -18,6 +18,7 @@ import tech.musxi.core.lyrics.*
 import tech.musxi.core.diagnostics.*
 import tech.musxi.core.pairing.*
 import tech.musxi.neteaseloginpoc.NeteaseApi
+import tech.musxi.loginpoc.KugouApi
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.ScheduledExecutorService
@@ -112,6 +113,7 @@ class AccountRepository internal constructor(
     private val storage = AccountStorage(app.noBackupFilesDir, app.filesDir, ::libraryCacheIdentity) { main.post(it) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val temporaryImage = TemporaryLoginImage(app)
+    val kugouLogin = KugouLogin(app)
     private val drivers by lazy {
         driverOverrides ?: mapOf(Platform.KUGOU to KugouDriver(app), Platform.QQ to QqDriver(app),
             Platform.NETEASE to NeteaseDriver(app))
@@ -119,6 +121,8 @@ class AccountRepository internal constructor(
     private val sessions = mutableMapOf<Platform, Any>() // every access holds gate
     private class Pending(val token: Long, val request: LoginRequest, val deadline: Long) {
         @Volatile var launched = false
+        @Volatile var channel: KugouChannel? = null
+        var candidate: Any? = null // account worker only
     }
     // Different keys have different workers; all operations on a key stay on its account worker.
     private val pending = ConcurrentHashMap<Platform, Pending>()
@@ -143,6 +147,7 @@ class AccountRepository internal constructor(
             armDeadline(platform, token)
             accountQueues.getValue(platform).execute {
                 if (platform == Platform.NETEASE) runCatching { temporaryImage.clear() }
+                if (platform == Platform.KUGOU) runCatching { kugouLogin.images.clear() }
                 loadRestore(platform, token)?.invoke()
             }
         }
@@ -235,9 +240,14 @@ class AccountRepository internal constructor(
         return connectOfficial(platform, reauthenticate = true, launch)
     }
 
-    private fun connectOfficial(platform: Platform, reauthenticate: Boolean, launch: (Intent) -> Unit): Boolean {
+    fun connectKugou(channel: KugouChannel, reauthenticate: Boolean, launch: (Intent) -> Unit): Boolean =
+        connectOfficial(Platform.KUGOU, reauthenticate, launch, channel)
+
+    private fun connectOfficial(platform: Platform, reauthenticate: Boolean, launch: (Intent) -> Unit,
+        channel: KugouChannel? = null): Boolean {
         require(platform != Platform.NETEASE)
         val token = begin(platform, reauthenticate) ?: return false
+        if (channel != null) kugouLogin.show(KugouPrompt(token, channel))
         accountQueues.getValue(platform).execute {
             try {
                 if (!coordinator.isCurrent(platform, token)) return@execute
@@ -246,6 +256,11 @@ class AccountRepository internal constructor(
                     if (!coordinator.isCurrent(platform, token)) return@accountTransition
                     pending[platform] = Pending(token, request, SystemClock.elapsedRealtime() + ATTEMPT_MS)
                     coordinator.awaiting(platform, token)
+                }
+                if (channel != null) {
+                    presentKugou(token, channel, launch)
+                    schedulePoll(platform, token)
+                    return@execute
                 }
                 main.post {
                     if (!coordinator.isCurrent(platform, token)) return@post
@@ -261,6 +276,84 @@ class AccountRepository internal constructor(
             } catch (failure: Exception) { fail(platform, token, failure) }
         }
         return true
+    }
+
+    /** Switch presentation only. The original key, poll schedule and deadline are shared. */
+    fun retryKugou(token: Long, channel: KugouChannel, launch: (Intent) -> Unit) {
+        accountQueues.getValue(Platform.KUGOU).execute {
+            try { presentKugou(token, channel, launch) }
+            catch (error: Exception) { fail(Platform.KUGOU, token, error) }
+        }
+    }
+
+    private fun waitingKugou(token: Long): Pending? {
+        val state = states.value.getValue(Platform.KUGOU)
+        if (state.generation != token || state.phase != AccountPhase.WAITING_CONFIRMATION) return null
+        return pending[Platform.KUGOU]?.takeIf { it.token == token && SystemClock.elapsedRealtime() < it.deadline }
+    }
+
+    private fun presentKugou(token: Long, channel: KugouChannel, launch: (Intent) -> Unit) {
+        val attempt = waitingKugou(token) ?: return
+        val key = attempt.request.opaque as String
+        val qr = if (channel == KugouChannel.QR) kugouLogin.images.render(KugouApi.scannerUrl(key)) else null
+        val intent = if (qr == null) channel.intent(key) else null
+        main.post {
+            val presented = accountTransition(Platform.KUGOU) {
+                if (waitingKugou(token) !== attempt) return@accountTransition false
+                if (!foreground) {
+                    if (attempt.channel == null) cancelKugou(token)
+                    return@accountTransition false
+                }
+                attempt.channel = channel
+                attempt.launched = false
+                kugouLogin.show(KugouPrompt(token, channel, qr))
+                true
+            }
+            if (!presented) return@post
+            if (intent == null || !foreground) return@post
+            try {
+                if (intent.resolveActivity(app.packageManager) == null) throw android.content.ActivityNotFoundException()
+                officialLoginLaunching(Platform.KUGOU, token)
+                launch(intent)
+                attempt.launched = true
+            } catch (_: Exception) {
+                accountTransition(Platform.KUGOU) {
+                    if (waitingKugou(token) === attempt)
+                        kugouLogin.show(KugouPrompt(token, channel, message = "无法打开${channel.title}授权页，请重试或使用二维码"))
+                }
+            }
+        }
+    }
+
+    fun saveKugouQr(token: Long) {
+        accountQueues.getValue(Platform.KUGOU).execute {
+            val attempt = waitingKugou(token) ?: return@execute
+            val old = kugouLogin.prompt.value?.takeIf { it.token == token && it.qr != null } ?: return@execute
+            val saved = runCatching {
+                kugouLogin.images.save(KugouApi.scannerUrl(attempt.request.opaque as String), token)
+            }.isSuccess
+            accountTransition(Platform.KUGOU) {
+                if (waitingKugou(token) === attempt && kugouLogin.prompt.value === old)
+                    kugouLogin.show(KugouPrompt(token, old.channel, old.qr,
+                        if (saved) "已临时保存，请在酷狗扫一扫中选择相册" else "保存失败，请使用另一台设备扫码"))
+            }
+        }
+    }
+
+    fun cancelKugou(token: Long) = accountTransition(Platform.KUGOU) {
+        if (coordinator.isCurrent(Platform.KUGOU, token)) cancel(Platform.KUGOU)
+    }
+
+    fun confirmKugouSwitch(token: Long) {
+        val platform = Platform.KUGOU
+        accountQueues.getValue(platform).execute {
+            val attempt = pending[platform]?.takeIf { it.token == token } ?: return@execute
+            val candidate = attempt.candidate ?: return@execute
+            try {
+                commitVerified(platform, token, candidate, attempt.deadline)
+                pending.remove(platform, attempt)
+            } catch (failure: Exception) { fail(platform, token, failure) }
+        }
     }
 
     /** One browser attempt at a time. Cookie data is forwarded directly into the platform module. */
@@ -330,11 +423,13 @@ class AccountRepository internal constructor(
             if (platform in disconnecting) return@accountTransition null
             val old = states.value.getValue(platform).generation
             coordinator.cancel(platform)
+            if (platform == Platform.KUGOU) kugouLogin.clear(old)
             cancelDeadline(platform)
             retireProfileRefresh(platform)
             old
         } ?: return
         accountQueues.getValue(platform).execute {
+            if (platform == Platform.KUGOU) runCatching { kugouLogin.images.clear(cancelled) }
             if (pending[platform]?.token == cancelled) pending.remove(platform)
             if (pollTasks[platform]?.first == cancelled) pollTasks.remove(platform)?.second?.cancel(false)
             if (platform == Platform.NETEASE) runCatching { temporaryImage.clear(cancelled) }
@@ -347,6 +442,7 @@ class AccountRepository internal constructor(
             cancelDeadline(platform)
             cancelRecovery(platform)
             retireProfileRefresh(platform)
+            if (platform == Platform.KUGOU) kugouLogin.clear(states.value.getValue(platform).generation)
             disconnecting += platform
             coordinator.cancel(platform); coordinator.begin(platform)
         }
@@ -358,6 +454,10 @@ class AccountRepository internal constructor(
                     if (!coordinator.isCurrent(platform, token)) return@execute
                     if (platform == Platform.NETEASE) tech.musxi.neteaseloginpoc.WebLoginSession.markForClear(app)
                     drivers.getValue(platform).clear()
+                    if (platform == Platform.KUGOU) {
+                        kugouLogin.record(null)
+                        runCatching { kugouLogin.images.clear() }
+                    }
                     if (platform == Platform.NETEASE) temporaryImage.clear()
                     pending.remove(platform)
                     synchronized(gate) {
@@ -534,6 +634,7 @@ class AccountRepository internal constructor(
             fail(platform, token, AccountError.TIMEOUT)
             return
         }
+        if (attempt.candidate != null) return
         // Kugou has no callback. Only this user-launched, deadline-bound attempt keeps polling.
         if (!foreground && !(platform == Platform.KUGOU && attempt.launched)) return
         try {
@@ -548,6 +649,7 @@ class AccountRepository internal constructor(
             when (result) {
                 is PollResult.Complete -> {
                     if (coordinator.verifying(platform, token)) finish(platform, token, result.session, attempt.deadline)
+                    if (attempt.candidate != null) return
                     if (pending.remove(platform, attempt) && platform == Platform.KUGOU && attempt.launched) {
                         main.post {
                             val state = states.value.getValue(platform)
@@ -573,12 +675,41 @@ class AccountRepository internal constructor(
         val verified = driver.verify(session)
         val candidateId = driver.identity(session).id
         check(candidateId.isBlank() || candidateId == driver.identity(verified).id) { "Verified account mismatch" }
+        if (platform == Platform.KUGOU && holdForKugouSwitch(token, verified)) {
+            runCatching { kugouLogin.images.clear(token) }
+            return
+        }
+        commitVerified(platform, token, verified, deadline)
+    }
+
+    private fun holdForKugouSwitch(token: Long, verified: Any): Boolean {
+        val platform = Platform.KUGOU
+        val next = profile(platform, drivers.getValue(platform).identity(verified))
+        return accountTransition(platform) {
+            if (!coordinator.isCurrent(platform, token)) return@accountTransition true
+            val old = states.value.getValue(platform).profile ?: return@accountTransition false
+            if (old.id == next.id) return@accountTransition false
+            val attempt = pending[platform]?.takeIf { it.token == token } ?: return@accountTransition true
+            attempt.candidate = verified
+            kugouLogin.show(KugouPrompt(token, attempt.channel ?: KugouChannel.STANDARD,
+                switchTo = next.displayName.ifBlank { "另一个酷狗账号" }))
+            true
+        }
+    }
+
+    private fun commitVerified(platform: Platform, token: Long, verified: Any, deadline: Long?) {
+        val driver = drivers.getValue(platform)
         synchronized(platformGates.getValue(platform)) {
             if (!coordinator.isCurrent(platform, token)) return
             if (deadline != null && SystemClock.elapsedRealtime() >= deadline) {
                 fail(platform, token, AccountError.TIMEOUT); return
             }
             driver.save(verified)
+            if (platform == Platform.KUGOU) {
+                kugouLogin.record(pending[platform]?.channel ?: KugouChannel.STANDARD)
+                kugouLogin.clear(token)
+                runCatching { kugouLogin.images.clear(token) }
+            }
             synchronized(gate) {
                 sessions[platform] = verified
                 coordinator.connected(platform, token, profile(platform, driver.identity(verified)))
@@ -813,11 +944,23 @@ class AccountRepository internal constructor(
     private fun fail(platform: Platform, token: Long, error: AccountError) {
         accountTransition(platform) {
             if (coordinator.fail(platform, token, error)) {
+                if (platform == Platform.KUGOU) {
+                    kugouLogin.prompt.value?.takeIf { it.token == token }?.let {
+                        val message = when (error) {
+                            AccountError.TIMEOUT -> "授权已过期，请刷新后重试"
+                            AccountError.REJECTED -> "授权已取消"
+                            AccountError.NETWORK -> "网络连接失败，请检查网络后重试"
+                            else -> "本次授权未完成，请重试"
+                        }
+                        kugouLogin.show(KugouPrompt(token, it.channel, message = message, ended = true))
+                    }
+                }
                 verificationHistory.failed(platform, error)
                 cancelDeadline(platform)
             }
         }
         accountQueues.getValue(platform).execute {
+            if (platform == Platform.KUGOU) runCatching { kugouLogin.images.clear(token) }
             if (pending[platform]?.token == token) pending.remove(platform)
             if (pollTasks[platform]?.first == token) pollTasks.remove(platform)?.second?.cancel(false)
             if (platform == Platform.NETEASE) runCatching { temporaryImage.clear(token) }

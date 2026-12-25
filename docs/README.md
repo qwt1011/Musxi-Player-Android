@@ -4,6 +4,8 @@
 
 ## 先读这些
 
+[酷狗概念版登录与真机验收](kugou-concept-login.md)说明客户端选择、二维码备用、换号保护和待验证范围。
+
 [12-17 开发更新](android-development-update-20261217.md)汇总 v0.3.2 以来的应用内更新通道、本地亚克力封面与批量管理、微件冷启及恢复时长修复与 PJF110 实机结果；[v0.3.2 发布说明](android-v0.3.2-release.md)与[12-05 开发更新](android-development-update-20261205.md)保留对应阶段记录。
 
 **前端（12-01 起）**：[前端优化路线图](frontend-roadmap-20261201.md)是前端任务的唯一计划和进度入口，按"底子 → 待接页面 → 手感和精致感 → 横屏分屏"推进；收官后的持续打磨（浅色统一、「我的」重构、G2 连续圆角与全局文案润色）见[12-05 前端打磨与接续计划](frontend-polish-plan-20261205.md)，后续五大新方向与梯队规划见[12-06 前端下一阶段方向规划](frontend-next-frontiers-20261206.md)。接手前端先读[前端接手指南](frontend-handoff-guide.md)；依据是[前端现状审查](frontend-audit-20261201.md)、[待接页面接口盘点](frontend-pending-pages-20261201.md)和[MeiloX 27d8267 借鉴](reference-meilox-20261201.md)（附[调研笔记](reference/meilox-27d8267-frontend-notes.md)）。后端配套见[12-01 需求单](backend-requests-20261201.md)（已交付）、[12-03 需求单](backend-requests-20261203.md)、[12-05 需求单](backend-requests-20261205.md)。

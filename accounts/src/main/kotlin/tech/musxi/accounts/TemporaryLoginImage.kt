@@ -11,17 +11,21 @@ import io.nayuki.qrcodegen.QrCode
 import java.io.IOException
 
 /** Only temporary login QR images are exported. No general media permission is needed. */
-internal class TemporaryLoginImage(private val app: Context) {
-    private val prefs = app.getSharedPreferences("temporary-netease-qr", Context.MODE_PRIVATE)
-    fun save(payload: String, token: Long) {
-        if (Build.VERSION.SDK_INT < 29) throw IOException("Gallery export requires Android 10")
-        clear()
+internal class TemporaryLoginImage(private val app: Context, platform: String = "netease") {
+    private val prefs = app.getSharedPreferences("temporary-$platform-qr", Context.MODE_PRIVATE)
+    fun render(payload: String): Bitmap {
         val qr = QrCode.encodeText(payload, QrCode.Ecc.MEDIUM)
         val scale = 10; val border = 4; val size = (qr.size + border * 2) * scale
         val pixels = IntArray(size * size) { index ->
             if (qr.getModule((index % size) / scale - border, (index / size) / scale - border)) Color.BLACK else Color.WHITE
         }
-        val bitmap = Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
+        return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
+    }
+
+    fun save(payload: String, token: Long) {
+        if (Build.VERSION.SDK_INT < 29) throw IOException("Gallery export requires Android 10")
+        clear()
+        val bitmap = render(payload)
         var image: Uri? = null
         try {
             val values = ContentValues().apply {

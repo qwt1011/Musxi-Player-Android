@@ -41,14 +41,11 @@ internal class KugouDriver(context: Context) : PlatformDriver {
     override fun clear() = store.clear()
     override fun identity(session: Any): Identity = (session as KugouApi.Session).let { Identity(it.userId, it.nickname, it.avatarUrl) }
     override fun membership(session: Any): Membership = api.membership(session as KugouApi.Session).let {
-        membershipState(it.isVip, "酷狗会员", it.expiresAtEpochMs)
+        membershipState(it.isVip, it.name, it.expiresAtEpochMs)
     }
     override fun create(): LoginRequest {
         val key = api.createLogin()
-        val page = JSONObject().put("url", KugouApi.authorizationUrl(key)).put("title", "扫码结果")
-        val payload = JSONObject().put("cmd", "303").put("jsonStr", page).put("type", 9).put("action", 0)
-        return LoginRequest(key, Intent(Intent.ACTION_VIEW,
-            Uri.parse("kugou://start.weixin?" + Uri.encode(payload.toString()))).setPackage("com.kugou.android"))
+        return LoginRequest(key, KugouChannel.STANDARD.intent(key))
     }
     override fun poll(request: LoginRequest): PollResult {
         val result = api.poll(request.opaque as String)

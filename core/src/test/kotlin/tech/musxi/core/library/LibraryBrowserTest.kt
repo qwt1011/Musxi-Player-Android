@@ -5,6 +5,22 @@ import org.junit.Test
 import tech.musxi.core.account.Platform
 
 class LibraryBrowserTest {
+    @Test fun onlyApprovedKugouDirectoryFailuresReachTheCatalog() {
+        fun read(platform: Platform, category: String): String? {
+            val f = Fixture(platform)
+            f.browser.playlists()
+            f.flush()
+            f.playlistCalls.single()(Result.failure(LibraryPageFailure(category)))
+            f.flush()
+            return f.browser.state.value.error
+        }
+        assertEquals("kg_http_503", read(Platform.KUGOU, "kg_http_503"))
+        assertEquals("kg_playlist_1234", read(Platform.KUGOU, "kg_playlist_1234"))
+        assertEquals("unclassified", read(Platform.QQ, "kg_playlist_1234"))
+        assertEquals("unclassified", read(Platform.KUGOU, "kg_playlist_123456789"))
+        assertEquals("unclassified", read(Platform.KUGOU, "kg_http_403?token=private"))
+    }
+
     private val playlist = MediaKey(Platform.NETEASE, "9")
     private val saved = SavedLibraryPage(Page(listOf(PlaylistSummary(playlist, "Saved", null, 2)), null, 1), 100L)
     private val fresh = Page(listOf(PlaylistSummary(playlist, "Fresh", null, 3)), null, 1)

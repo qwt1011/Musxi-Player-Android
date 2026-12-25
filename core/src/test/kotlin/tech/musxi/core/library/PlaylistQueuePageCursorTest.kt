@@ -5,6 +5,17 @@ import org.junit.Test
 import tech.musxi.core.account.Platform
 
 class PlaylistQueuePageCursorTest {
+    @Test fun shieldedRowsAdvanceRawOffsetsButNotTheVisiblePrefix() {
+        val all = songs(4, Platform.KUGOU)
+        val cursor = PlaylistQueuePageCursor(all.take(3), 3)
+        assertTrue(cursor.accept(Page(all.take(2), 3, 8, unavailableCount = 1)).isEmpty())
+        assertEquals(3, cursor.request().offset)
+        assertTrue(cursor.accept(Page(emptyList(), 6, 8, unavailableCount = 3)).isEmpty())
+        assertEquals(6, cursor.request().offset)
+        assertEquals(all.takeLast(1), cursor.accept(Page(all.drop(2), null, 8)))
+        assertTrue(cursor.finished)
+    }
+
     private fun songs(count: Int, platform: Platform) = (0 until count).map {
         SongSummary(MediaKey(platform, "$it"), "song-$it", emptyList(), "", 0)
     }

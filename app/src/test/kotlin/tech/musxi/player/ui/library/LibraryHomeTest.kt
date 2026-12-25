@@ -16,6 +16,23 @@ import tech.musxi.core.playback.RecentPlay
 import tech.musxi.core.playback.SavedPlaybackQueue
 
 class LibraryHomeTest {
+    @Test fun collectedTrackFailuresDistinguishRoutingAndParsing() {
+        assertTrue(trackReadHint(Platform.KUGOU, "unavailable").contains("来源"))
+        assertTrue(trackReadHint(Platform.KUGOU, "protocol").contains("曲目数据"))
+        assertFalse(trackReadHint(Platform.KUGOU, "private-data").contains("private-data"))
+        assertFalse(trackReadHint(Platform.QQ, "unavailable").contains("酷狗"))
+    }
+
+    @Test fun playlistFailuresAreActionableWithoutLeakingUnknownDetails() {
+        fun hint(error: String) = playlistReadHint(error, LibraryFilter.KUGOU)
+        assertTrue(hint("identity").contains("编号"))
+        assertTrue(hint("kg_playlist_1234").contains("1234"))
+        assertTrue(hint("kg_http_403").contains("HTTP 403"))
+        assertTrue(hint("risk").contains("安全验证"))
+        assertFalse(hint("kg_playlist_sensitive").contains("sensitive"))
+        assertFalse(playlistReadHint("kg_playlist_1234", LibraryFilter.QQ).contains("1234"))
+    }
+
     private fun song(id: String) = SongSummary(
         key = MediaKey(Platform.NETEASE, id),
         title = "歌 $id",

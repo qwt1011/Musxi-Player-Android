@@ -319,7 +319,10 @@ class LibraryBrowser(
                 if (current(token, expected)) {
                     synchronized(gate) { pendingEmpty = null }
                     mutable.value = mutable.value.copy(refreshing = false,
-                        error = (error as? LibraryPageFailure)?.category?.takeIf { it in safeErrors } ?: "unclassified")
+                        error = (error as? LibraryPageFailure)?.category?.takeIf {
+                            it in safeErrors || (platform == Platform.KUGOU && query.playlist == null &&
+                                KUGOU_DIRECTORY_ERROR.matches(it))
+                        } ?: "unclassified")
                 }
             }
         }
@@ -362,5 +365,8 @@ class LibraryBrowser(
             "incomplete", "permission", "unavailable", "endpoint", "platform", "http", "timeout")
     }
 }
+
+/** No exception messages, account fields or request URLs in directory feedback. */
+val KUGOU_DIRECTORY_ERROR = Regex("kg_(dns|ssl|http_[45][0-9]{2}|playlist_[1-9][0-9]{0,5})")
 
 open class LibraryPageFailure(val category: String) : Exception("Music library operation failed")
